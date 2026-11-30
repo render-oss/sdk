@@ -342,6 +342,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandboxes/{sandboxId}/ports": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List exposed sandbox ports
+         * @description List configured public ports and their HTTPS URLs. Returns an empty array if no ports are exposed.
+         */
+        get: operations["list-sandbox-ports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/{sandboxId}/ports/{port}": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+                port: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Retrieve an exposed sandbox port
+         * @description Return the configured HTTPS URL without changing exposure or checking application readiness.
+         */
+        get: operations["retrieve-sandbox-port"];
+        /**
+         * Expose a sandbox port
+         * @description Expose a port publicly. Works while the sandbox is creating, running, resuming, suspending or suspended; a sandbox without a running VM applies the port when it starts. Returns the same URL if already exposed. Changes propagate asynchronously. Render does not check application readiness.
+         */
+        put: operations["expose-sandbox-port"];
+        post?: never;
+        /**
+         * Hide a sandbox port
+         * @description Hide a configured port without waking a suspended sandbox. Ports are hidden by default. Works in any status but errored. Succeeds if the port is already closed. While the sandbox has a running VM, returns only after routing to the port is revoked and its open connections, including WebSockets and streaming responses, are disconnected. If that can't be confirmed, the port stays closed and the request fails with a 503; retrying confirms again.
+         */
+        delete: operations["hide-sandbox-port"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandboxes/{sandboxId}/terminate": {
         parameters: {
             query?: never;
@@ -1563,6 +1624,15 @@ export interface components {
              * @example evm-cph1rs3idesc73a2b2mg
              */
             environmentId?: string;
+        };
+        sandboxPortLimitError: {
+            message: string;
+            /** @enum {string} */
+            code: "port_limit_exceeded";
+            /** @description Maximum number of distinct exposed ports. */
+            limit: number;
+            /** @description Number of ports already exposed. */
+            usage: number;
         };
         /**
          * @description The state to capture. A `filesystem` snapshot captures the writable filesystem and can be restored to any plan. A `runtime` snapshot also captures memory and CPU state and must be restored to the source sandbox plan.
@@ -3101,6 +3171,219 @@ export interface operations {
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    "list-sandbox-ports": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured port exposures. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sandboxExposedPorts"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    "retrieve-sandbox-port": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+                port: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configured port exposure. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sandboxExposedPort"];
+                };
+            };
+            /** @description The port is outside the supported range. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            /** @description The sandbox is unavailable, or the port isn't exposed. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    "expose-sandbox-port": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+                port: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configured port and its HTTPS URL. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sandboxExposedPort"];
+                };
+            };
+            /** @description The port is outside the supported range. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            /** @description The port limit was reached, or the sandbox has errored. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sandboxPortLimitError"] | components["schemas"]["error"];
+                };
+            };
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+            /** @description The port configuration could not be applied or confirmed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+        };
+    };
+    "hide-sandbox-port": {
+        parameters: {
+            query?: {
+                /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
+                ownerId?: components["parameters"]["ownerId"];
+            };
+            header?: never;
+            path: {
+                /** @description The ID of the sandbox. */
+                sandboxId: components["parameters"]["sandboxId"];
+                port: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The port is closed and its connections are disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The port is outside the supported range. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
+            409: components["responses"]["409Conflict"];
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+            /** @description The port configuration could not be applied or confirmed. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
         };
     };
     "terminate-sandbox": {

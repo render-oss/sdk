@@ -23,6 +23,8 @@
     "/sandboxes",
     "/sandboxes/{sandboxId}",
     "/sandboxes/{sandboxId}/files/{operation}/token",
+    "/sandboxes/{sandboxId}/ports",
+    "/sandboxes/{sandboxId}/ports/{port}",
     "/sandboxes/{sandboxId}/runs/{operation}/token",
     "/sandboxes/{sandboxId}/snapshots",
     "/sandboxes/{sandboxId}/suspend",
