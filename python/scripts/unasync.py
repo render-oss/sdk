@@ -83,6 +83,7 @@ CLASS_RENAMES = [
     ("SandboxClient", "SyncSandboxClient"),
     ("SandboxApi", "SyncSandboxApi"),
     ("SnapshotClient", "SyncSnapshotClient"),
+    ("PortClient", "SyncPortClient"),
     ("ImageClient", "SyncImageClient"),
     ("BuildClient", "SyncBuildClient"),
     ("CredentialClient", "SyncCredentialClient"),

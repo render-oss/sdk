@@ -29,6 +29,7 @@ from render.sandbox.client import (
     BuildClient,
     CredentialClient,
     ImageClient,
+    PortClient,
     SandboxClient,
     SnapshotClient,
 )
@@ -36,6 +37,7 @@ from render.sandbox.client_sync import (
     SyncBuildClient,
     SyncCredentialClient,
     SyncImageClient,
+    SyncPortClient,
     SyncSandboxClient,
     SyncSnapshotClient,
 )
@@ -51,6 +53,7 @@ ASYNC_SYNC_PAIRS = [
     (SandboxApi, SyncSandboxApi),
     (SandboxClient, SyncSandboxClient),
     (SnapshotClient, SyncSnapshotClient),
+    (PortClient, SyncPortClient),
     (ImageClient, SyncImageClient),
     (BuildClient, SyncBuildClient),
     (CredentialClient, SyncCredentialClient),

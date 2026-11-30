@@ -39,10 +39,13 @@ from render.public_api.api.sandboxes import (
     delete_sandbox_group,
     delete_sandbox_group_credential,
     delete_sandbox_snapshot,
+    expose_sandbox_port,
+    hide_sandbox_port,
     list_sandbox_builds,
     list_sandbox_group_credential_versions,
     list_sandbox_group_credentials,
     list_sandbox_groups,
+    list_sandbox_ports,
     list_sandbox_snapshots,
     list_sandboxes,
     restore_sandbox_group_credential,
@@ -50,6 +53,7 @@ from render.public_api.api.sandboxes import (
     retrieve_sandbox_build,
     retrieve_sandbox_group,
     retrieve_sandbox_group_credential,
+    retrieve_sandbox_port,
     retrieve_sandbox_snapshot,
     set_default_sandbox_group,
     suspend_sandbox,
@@ -93,6 +97,9 @@ from render.public_api.models.sandbox_egress_rule import SandboxEgressRule
 from render.public_api.models.sandbox_egress_rule_protocol import (
     SandboxEgressRuleProtocol,
 )
+from render.public_api.models.sandbox_exposed_port import (
+    SandboxExposedPort as GeneratedExposedPort,
+)
 from render.public_api.models.sandbox_group import SandboxGroup as GeneratedSandboxGroup
 from render.public_api.models.sandbox_group_patch import SandboxGroupPATCH
 from render.public_api.models.sandbox_group_post import SandboxGroupPOST
@@ -106,6 +113,9 @@ from render.public_api.models.sandbox_network_policy_post import (
 from render.public_api.models.sandbox_network_policy_type import (
     SandboxNetworkPolicyType,
 )
+from render.public_api.models.sandbox_port import SandboxPort
+from render.public_api.models.sandbox_port_limit_error import SandboxPortLimitError
+from render.public_api.models.sandbox_port_protocol import SandboxPortProtocol
 from render.public_api.models.sandbox_post import SandboxPOST
 from render.public_api.models.sandbox_post_env import SandboxPOSTEnv
 from render.public_api.models.sandbox_snapshot import (
@@ -131,6 +141,8 @@ from render.sandbox.errors import (
     ImageInUseError,
     ImageNotFoundError,
     ImageNotReadyError,
+    PortLimitExceededError,
+    PortNotExposedError,
     SandboxDownloadError,
     SandboxEndedError,
     SandboxExecError,
@@ -159,6 +171,7 @@ from render.sandbox.types import (
     CredentialInjection,
     CredentialVersion,
     EgressRule,
+    ExposedPort,
     Image,
     ImageList,
     ImageSource,
@@ -195,11 +208,13 @@ _CLIENT_ERRORS_BY_CODE: dict[str, type[ClientError]] = {
     "image_in_use": ImageInUseError,
     "default_sandbox_group_not_deletable": SandboxGroupDefaultNotDeletableError,
     "sandbox_group_suspended": SandboxGroupSuspendedError,
+    "port_not_exposed": PortNotExposedError,
 }
 
 # Aliased at module scope so the annotations on the _api_call methods resolve
 # the builtin list, not the SandboxApi.list method that shadows it in the class body.
 _SandboxWithCursorList = list[SandboxWithCursor]
+_ExposedPortList = list[ExposedPort]
 _SandboxStatusList = list[SandboxStatus]
 _SandboxGroupWithCursorList = list[SandboxGroupWithCursor]
 _SandboxSnapshotWithCursorList = list[SandboxSnapshotWithCursor]
@@ -253,7 +268,16 @@ def _to_network_policy_post(policy: NetworkPolicy | str) -> SandboxNetworkPolicy
     return body
 
 
+def _to_exposed_port(model: GeneratedExposedPort) -> ExposedPort:
+    return ExposedPort(protocol=model.protocol.value, port=model.port, url=model.url)
+
+
 def _to_sandbox(model: GeneratedSandbox | SandboxDetailResponse) -> Sandbox:
+    exposed_ports = (
+        _set_or_none(model.exposed_ports) or []
+        if isinstance(model, SandboxDetailResponse)
+        else []
+    )
     return Sandbox(
         id=model.id,
         sandbox_group_id=_set_or_none(model.sandbox_group_id),
@@ -266,6 +290,7 @@ def _to_sandbox(model: GeneratedSandbox | SandboxDetailResponse) -> Sandbox:
         idle_timeout_seconds=model.idle_timeout_seconds,
         created_at=model.created_at,
         terminated_at=_set_or_none(model.terminated_at),
+        exposed_ports=[_to_exposed_port(port) for port in exposed_ports],
     )
 
 
@@ -432,6 +457,18 @@ def _handle_image_api_error(
     _handle_sandbox_api_error(response, operation)
 
 
+def _handle_port_api_error(response: Response[Any], operation: str) -> None:
+    if isinstance(response.parsed, SandboxPortLimitError):
+        raise PortLimitExceededError(
+            f"{operation} failed: {response.parsed.message}",
+            limit=response.parsed.limit,
+            usage=response.parsed.usage,
+            code=response.parsed.code.value,
+            status_code=response.status_code,
+        )
+    _handle_sandbox_api_error(response, operation)
+
+
 def _string_list(values: Sequence[str]) -> list[str]:
     # A str is a Sequence[str], so list("POST") would split it into characters.
     return [values] if isinstance(values, str) else list(values)
@@ -472,8 +509,14 @@ class SandboxApi:
         image_name: str | None = None,
         sandbox_group_id: str | None = None,
         name: str | None = None,
+        expose_ports: Sequence[int] | None = None,
     ) -> Sandbox:
         body = SandboxPOST(owner_id=owner_id)
+        if expose_ports is not None:
+            body.exposed_ports = [
+                SandboxPort(protocol=SandboxPortProtocol.TCP, port=port)
+                for port in expose_ports
+            ]
         if sandbox_group_id is not None:
             body.sandbox_group_id = sandbox_group_id
         if name is not None:
@@ -699,6 +742,54 @@ class SandboxApi:
         if response.status_code == 404:
             raise SandboxNotFoundError(f"sandbox {sandbox_id} not found")
         _handle_sandbox_api_error(response, "suspend sandbox")
+
+    async def expose_port(
+        self, sandbox_id: str, port: int, owner_id: str | Unset
+    ) -> ExposedPort:
+        operation = f"expose port {port}"
+        with request_errors(operation):
+            response = await expose_sandbox_port.asyncio_detailed(
+                sandbox_id, port, client=self.client, owner_id=owner_id
+            )
+        _handle_port_api_error(response, operation)
+        if not isinstance(response.parsed, GeneratedExposedPort):
+            raise RenderError(f"Failed to {operation}: unexpected response type")
+        return _to_exposed_port(response.parsed)
+
+    async def hide_port(
+        self, sandbox_id: str, port: int, owner_id: str | Unset
+    ) -> None:
+        operation = f"hide port {port}"
+        with request_errors(operation):
+            response = await hide_sandbox_port.asyncio_detailed(
+                sandbox_id, port, client=self.client, owner_id=owner_id
+            )
+        _handle_port_api_error(response, operation)
+
+    async def get_port(
+        self, sandbox_id: str, port: int, owner_id: str | Unset
+    ) -> ExposedPort:
+        operation = f"retrieve port {port}"
+        with request_errors(operation):
+            response = await retrieve_sandbox_port.asyncio_detailed(
+                sandbox_id, port, client=self.client, owner_id=owner_id
+            )
+        _handle_port_api_error(response, operation)
+        if not isinstance(response.parsed, GeneratedExposedPort):
+            raise RenderError(f"Failed to {operation}: unexpected response type")
+        return _to_exposed_port(response.parsed)
+
+    async def list_ports(
+        self, sandbox_id: str, owner_id: str | Unset
+    ) -> _ExposedPortList:
+        with request_errors("list ports"):
+            response = await list_sandbox_ports.asyncio_detailed(
+                sandbox_id, client=self.client, owner_id=owner_id
+            )
+        _handle_port_api_error(response, "list ports")
+        if not isinstance(response.parsed, list):
+            raise RenderError("Failed to list ports: unexpected response type")
+        return [_to_exposed_port(port) for port in response.parsed]
 
     async def create_snapshot(
         self,

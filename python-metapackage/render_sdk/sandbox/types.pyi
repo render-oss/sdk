@@ -7,6 +7,7 @@ from render.sandbox.types import (
     CredentialVersion as CredentialVersion,
     DEFAULT_INTERVAL_SECONDS as DEFAULT_INTERVAL_SECONDS,
     EgressRule as EgressRule,
+    ExposedPort as ExposedPort,
     Image as Image,
     ImageList as ImageList,
     ImageSource as ImageSource,

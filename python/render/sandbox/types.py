@@ -40,6 +40,18 @@ class NetworkPolicy:
 
 
 @dataclass
+class ExposedPort:
+    """A sandbox port that is reachable from the internet, and its public URL.
+
+    protocol is ``tcp``.
+    """
+
+    protocol: str
+    port: int
+    url: str
+
+
+@dataclass
 class Sandbox:
     """A sandbox as returned by create, from_id, and list."""
 
@@ -55,6 +67,9 @@ class Sandbox:
     sandbox_group_id: str | None = None
     # A label set at create. Names aren't unique; use id to address the sandbox.
     name: str | None = None
+    # The ports reachable from the internet. list does not return them, so a
+    # sandbox from list always has an empty list.
+    exposed_ports: list[ExposedPort] = field(default_factory=list)
 
 
 @dataclass

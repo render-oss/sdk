@@ -28,6 +28,7 @@ from render.sandbox.types import (
     Credential,
     CredentialInjection,
     CredentialVersion,
+    ExposedPort,
     Image,
     ImageList,
     NetworkPolicy,
@@ -52,6 +53,7 @@ _IMAGE_ID_PATTERN = re.compile(r"sbb-[0-9a-v]{20}")
 # Aliased at module scope so annotations in SyncCredentialClient resolve the
 # builtin list, not the SyncCredentialClient.list method that shadows it.
 _CredentialList = list[Credential]
+_ExposedPortList = list[ExposedPort]
 _CredentialVersionList = list[CredentialVersion]
 
 
@@ -67,6 +69,7 @@ class SyncSandboxClient:
         self.client = client
         self.api = SyncSandboxApi(client)
         self.snapshots = SyncSnapshotClient(self)
+        self.ports = SyncPortClient(self)
         self.images = SyncImageClient(self)
         self.builds = SyncBuildClient(self)
         self.credentials = SyncCredentialClient(self)
@@ -101,6 +104,7 @@ class SyncSandboxClient:
         build_id: str | None = None,
         build_name: str | None = None,
         sandbox_group_id: str | None = None,
+        expose_ports: Sequence[int] | None = None,
         wait: bool | SandboxWaitOptions = False,
     ) -> Sandbox:
         """Creates a sandbox and returns its initial state.
@@ -133,6 +137,11 @@ class SyncSandboxClient:
         is a name and uses the newest succeeded version with that name in the
         sandbox group. image is mutually exclusive with the snapshot
         parameters. build_id and build_name are deprecated aliases for image.
+
+        expose_ports lists the ports to make reachable from the internet when
+        the sandbox starts, at most 10. Each port gets a public URL, which the
+        returned sandbox lists in exposed_ports. Use ports to change them
+        later.
 
         wait returns the sandbox only once it is running, as wait_until_running
         does. True uses the default wait; a SandboxWaitOptions sets its timeout
@@ -196,6 +205,7 @@ class SyncSandboxClient:
             image_name=image_name,
             sandbox_group_id=sandbox_group_id,
             name=name,
+            expose_ports=expose_ports,
         )
         if wait_settings is None:
             return sandbox
@@ -831,6 +841,72 @@ class SyncBuildClient:
             stacklevel=2,
         )
         return self._sandboxes.api.get_image(sandbox_group_id, build_id)
+
+
+class SyncPortClient:
+    """Ports of a sandbox that are reachable from the internet, accessed via
+    ``SyncSandboxClient.ports``."""
+
+    def __init__(self, sandboxes: SyncSandboxClient):
+        self._sandboxes = sandboxes
+
+    def expose(
+        self, sandbox_id: str, port: int, *, owner_id: str | None = None
+    ) -> ExposedPort:
+        """Makes a port of the sandbox reachable from the internet and returns
+        its public URL. The URL serves HTTP and WebSocket traffic to whatever
+        listens on the port. Exposing a port that is already exposed returns it
+        without a change.
+
+        Args:
+            port: From 1 to 65535.
+
+        Raises:
+            PortLimitExceededError: The sandbox already exposes as many ports
+                as it can.
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.expose_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def hide(self, sandbox_id: str, port: int, *, owner_id: str | None = None) -> None:
+        """Removes the public URL of a port and closes its open connections. The
+        process that listens on the port continues to run. Hiding a port that
+        is not exposed succeeds.
+
+        Raises:
+            ClientError: status_code is 404 because the sandbox does not exist.
+            ServerError: The API cannot confirm that the connections are
+                closed. The port is hidden; retry to confirm.
+        """
+        self._sandboxes.api.hide_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def get(
+        self, sandbox_id: str, port: int, *, owner_id: str | None = None
+    ) -> ExposedPort:
+        """Returns an exposed port and its public URL.
+
+        Raises:
+            PortNotExposedError: The port is not exposed.
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.get_port(
+            sandbox_id, port, self._sandboxes._optional_owner_id(owner_id)
+        )
+
+    def list(self, sandbox_id: str, *, owner_id: str | None = None) -> _ExposedPortList:
+        """Lists the exposed ports of a sandbox and their public URLs. Returns an
+        empty list if the sandbox exposes none.
+
+        Raises:
+            ClientError: status_code is 404 because the sandbox does not exist.
+        """
+        return self._sandboxes.api.list_ports(
+            sandbox_id, self._sandboxes._optional_owner_id(owner_id)
+        )
 
 
 class SyncCredentialClient:

@@ -9,6 +9,8 @@ from render.sandbox.errors import (
     ImageNotFoundError as ImageNotFoundError,
     ImageNotReadyError as ImageNotReadyError,
     ImageWaitTimeoutError as ImageWaitTimeoutError,
+    PortLimitExceededError as PortLimitExceededError,
+    PortNotExposedError as PortNotExposedError,
     RenderError as RenderError,
     RenderTimeoutError as RenderTimeoutError,
     SandboxCreateWaitError as SandboxCreateWaitError,

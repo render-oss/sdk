@@ -58,6 +58,33 @@ class SandboxGroupSuspendedError(ClientError):
     sandbox_group_suspended."""
 
 
+class PortNotExposedError(ClientError):
+    """Raised when a port is not exposed on the sandbox. code is
+    port_not_exposed."""
+
+
+class PortLimitExceededError(ClientError):
+    """Raised when the sandbox already exposes as many ports as it can. Hide a
+    port before you expose another. code is port_limit_exceeded.
+
+    limit is the maximum number of ports a sandbox can expose, and usage is the
+    number of ports the sandbox exposes. Either is None when the API did not
+    send it.
+    """
+
+    def __init__(
+        self,
+        *args: object,
+        limit: int | None = None,
+        usage: int | None = None,
+        code: str | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(*args, code=code, status_code=status_code)
+        self.limit = limit
+        self.usage = usage
+
+
 class ImageNotFoundError(ClientError):
     """Raised when an image does not exist or belongs to another sandbox group."""
 
