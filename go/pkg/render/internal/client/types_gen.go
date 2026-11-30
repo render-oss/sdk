@@ -5969,6 +5969,9 @@ type AddResourcesToEnvironmentJSONRequestBody = EnvironmentResourcesPOSTInput
 // StartFlowRunJSONRequestBody defines body for StartFlowRun for application/json ContentType.
 type StartFlowRunJSONRequestBody = externalRef20.StartFlowRun
 
+// DeliverFlowRunSignalJSONRequestBody defines body for DeliverFlowRunSignal for application/json ContentType.
+type DeliverFlowRunSignalJSONRequestBody = externalRef20.DeliverFlowRunSignal
+
 // CreateHostedRepoJSONRequestBody defines body for CreateHostedRepo for application/json ContentType.
 type CreateHostedRepoJSONRequestBody = externalRef9.HostedRepoPOSTInput
 
