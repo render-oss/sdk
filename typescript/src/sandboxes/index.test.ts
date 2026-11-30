@@ -22,6 +22,8 @@ import {
   SandboxImageWaitTimeoutError,
   SandboxNotFoundError,
   SandboxNotRunningError,
+  SandboxPortLimitExceededError,
+  SandboxPortNotExposedError,
   SandboxSnapshotCreateWaitError,
   SandboxSnapshotFailedError,
   SandboxSnapshotNotFoundError,
@@ -103,7 +105,7 @@ type MockResult = {
 };
 
 function mockApiClient(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   { status, statusText, error, data }: MockResult,
 ): Client<paths> {
   return {
@@ -540,6 +542,31 @@ describe("SandboxesClient", () => {
       expect(apiClient.POST).toHaveBeenCalledWith("/sandboxes", {
         body: { ownerId: "tea-test", networkPolicy },
       });
+    });
+
+    it("sends exposePorts as TCP ports and returns their URLs", async () => {
+      const exposedPorts = [
+        { protocol: "tcp" as const, port: 8080, url: "https://sbx-123--8080.onrender.run" },
+        { protocol: "tcp" as const, port: 6080, url: "https://sbx-123--6080.onrender.run" },
+      ];
+      const apiClient = mockApiClient("POST", {
+        status: 201,
+        data: { id: "sbx-123", exposed_ports: exposedPorts },
+      });
+      const client = new SandboxesClient(apiClient, "tea-test");
+
+      const sandbox = await client.create({ exposePorts: [8080, 6080] });
+
+      expect(apiClient.POST).toHaveBeenCalledWith("/sandboxes", {
+        body: {
+          ownerId: "tea-test",
+          exposed_ports: [
+            { protocol: "tcp", port: 8080 },
+            { protocol: "tcp", port: 6080 },
+          ],
+        },
+      });
+      expect(sandbox.exposed_ports).toEqual(exposedPorts);
     });
 
     it("accepts and forwards a plan unknown to the SDK", async () => {
@@ -1243,6 +1270,150 @@ describe("SandboxesClient", () => {
             },
           },
         );
+      });
+    });
+  });
+
+  describe("ports", () => {
+    const PORT_PATH = "/sandboxes/{sandboxId}/ports/{port}";
+    const EXPOSED_PORT = {
+      protocol: "tcp" as const,
+      port: 8080,
+      url: "https://sbx-123--8080.onrender.run",
+    };
+
+    const requestRows: {
+      op: string;
+      method: "GET" | "PUT" | "DELETE";
+      status: number;
+      data: unknown;
+      call: (client: SandboxesClient) => Promise<unknown>;
+      path: string;
+      pathParams: Record<string, unknown>;
+      expected: unknown;
+    }[] = [
+      {
+        op: "expose",
+        method: "PUT",
+        status: 200,
+        data: EXPOSED_PORT,
+        call: (client) => client.ports.expose({ sandboxId: "sbx-123", port: 8080 }),
+        path: PORT_PATH,
+        pathParams: { sandboxId: "sbx-123", port: 8080 },
+        expected: EXPOSED_PORT,
+      },
+      {
+        op: "hide",
+        method: "DELETE",
+        status: 204,
+        data: undefined,
+        call: (client) => client.ports.hide({ sandboxId: "sbx-123", port: 8080 }),
+        path: PORT_PATH,
+        pathParams: { sandboxId: "sbx-123", port: 8080 },
+        expected: undefined,
+      },
+      {
+        op: "get",
+        method: "GET",
+        status: 200,
+        data: EXPOSED_PORT,
+        call: (client) => client.ports.get({ sandboxId: "sbx-123", port: 8080 }),
+        path: PORT_PATH,
+        pathParams: { sandboxId: "sbx-123", port: 8080 },
+        expected: EXPOSED_PORT,
+      },
+      {
+        op: "list",
+        method: "GET",
+        status: 200,
+        data: [EXPOSED_PORT],
+        call: (client) => client.ports.list({ sandboxId: "sbx-123" }),
+        path: "/sandboxes/{sandboxId}/ports",
+        pathParams: { sandboxId: "sbx-123" },
+        expected: [EXPOSED_PORT],
+      },
+    ];
+
+    it.each(requestRows)(
+      "$op sends the default ownerId and returns the API's result",
+      async ({ method, status, data, call, path, pathParams, expected }) => {
+        const apiClient = mockApiClient(method, { status, data });
+        const client = new SandboxesClient(apiClient, "tea-default");
+
+        const result = await call(client);
+
+        expect(apiClient[method]).toHaveBeenCalledWith(path, {
+          params: { path: pathParams, query: { ownerId: "tea-default" } },
+        });
+        expect(result).toEqual(expected);
+      },
+    );
+
+    it.each(requestRows)(
+      "$op omits ownerId when none is configured",
+      async ({ method, status, data, call, path, pathParams }) => {
+        const apiClient = mockApiClient(method, { status, data });
+        const client = new SandboxesClient(apiClient);
+
+        await call(client);
+
+        expect(apiClient[method]).toHaveBeenCalledWith(path, { params: { path: pathParams } });
+      },
+    );
+
+    it("prefers a caller-supplied ownerId over the default", async () => {
+      const apiClient = mockApiClient("PUT", { status: 200, data: EXPOSED_PORT });
+      const client = new SandboxesClient(apiClient, "tea-default");
+
+      await client.ports.expose({ sandboxId: "sbx-123", port: 8080, ownerId: "tea-other" });
+
+      expect(apiClient.PUT).toHaveBeenCalledWith(PORT_PATH, {
+        params: { path: { sandboxId: "sbx-123", port: 8080 }, query: { ownerId: "tea-other" } },
+      });
+    });
+
+    it("throws SandboxPortLimitExceededError with the limit and usage on 409 port_limit_exceeded", async () => {
+      const apiClient = mockApiClient("PUT", {
+        status: 409,
+        error: {
+          code: "port_limit_exceeded",
+          message: "too many ports",
+          limit: 10,
+          usage: 10,
+        },
+      });
+      const client = new SandboxesClient(apiClient);
+
+      const error = await client.ports
+        .expose({ sandboxId: "sbx-123", port: 9000 })
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(SandboxPortLimitExceededError);
+      expect(error).toMatchObject({
+        statusCode: 409,
+        code: "port_limit_exceeded",
+        limit: 10,
+        usage: 10,
+        message: "Failed to expose port 9000: too many ports",
+      });
+    });
+
+    it("throws SandboxPortNotExposedError on 404 port_not_exposed", async () => {
+      const apiClient = mockApiClient("GET", {
+        status: 404,
+        error: { code: "port_not_exposed", message: "port 8080 is not exposed" },
+      });
+      const client = new SandboxesClient(apiClient);
+
+      const error = await client.ports
+        .get({ sandboxId: "sbx-123", port: 8080 })
+        .catch((err: unknown) => err);
+
+      expect(error).toBeInstanceOf(SandboxPortNotExposedError);
+      expect(error).toMatchObject({
+        statusCode: 404,
+        code: "port_not_exposed",
+        message: "Failed to get port 8080: port 8080 is not exposed",
       });
     });
   });

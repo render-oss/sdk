@@ -168,6 +168,35 @@ export class SandboxCredentialNotFoundError extends ClientError {
   }
 }
 
+/** The port is not exposed on the sandbox. */
+export class SandboxPortNotExposedError extends ClientError {
+  constructor(message: string, statusCode: number, response?: any, code?: string) {
+    super(message, statusCode, response, code);
+    this.name = "SandboxPortNotExposedError";
+    Object.setPrototypeOf(this, SandboxPortNotExposedError.prototype);
+  }
+}
+
+/**
+ * The sandbox already exposes as many ports as it can. Hide a port before you expose another.
+ */
+export class SandboxPortLimitExceededError extends ClientError {
+  constructor(
+    message: string,
+    statusCode: number,
+    /** The maximum number of ports a sandbox can expose. */
+    public limit: number | undefined,
+    /** The number of ports the sandbox exposes. */
+    public usage: number | undefined,
+    response?: any,
+    code?: string,
+  ) {
+    super(message, statusCode, response, code);
+    this.name = "SandboxPortLimitExceededError";
+    Object.setPrototypeOf(this, SandboxPortLimitExceededError.prototype);
+  }
+}
+
 /** @deprecated Use `SandboxImageNotFoundError`. */
 export const SandboxBuildNotFoundError = SandboxImageNotFoundError;
 /** @deprecated Use `SandboxImageNotFoundError`. */

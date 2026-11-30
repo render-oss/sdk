@@ -6,6 +6,7 @@ import {
   SandboxImageInUseError,
   SandboxImageNotFoundError,
   SandboxImageNotReadyError,
+  SandboxPortNotExposedError,
   SandboxSnapshotNotFoundError,
   SandboxSnapshotNotReadyError,
   SandboxSnapshotPlanMismatchError,
@@ -48,6 +49,8 @@ const clientErrorForCode = (code?: string): typeof ClientError => {
       return SandboxImageNotFoundError;
     case "image_in_use":
       return SandboxImageInUseError;
+    case "port_not_exposed":
+      return SandboxPortNotExposedError;
     default:
       return ClientError;
   }

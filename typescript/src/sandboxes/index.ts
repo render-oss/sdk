@@ -14,6 +14,7 @@ import {
   SandboxImageWaitTimeoutError,
   SandboxNotFoundError,
   SandboxNotRunningError,
+  SandboxPortLimitExceededError,
   SandboxSnapshotCreateWaitError,
   SandboxSnapshotFailedError,
   SandboxSnapshotNotFoundError,
@@ -282,6 +283,12 @@ export type SandboxCreateInput = SandboxSourceInput & {
   /** Environment variables injected into the sandbox at creation. */
   env?: Record<string, string>;
   /**
+   * Ports to make reachable from the internet when the sandbox starts, at most 10. Each port
+   * gets a public URL, which the returned sandbox lists in `exposed_ports`. Use `ports` to change
+   * them later.
+   */
+  exposePorts?: number[];
+  /**
    * Resolve only once the sandbox is `running`, as `waitUntilRunning` does. `true` uses the
    * default wait options. Bad options throw `RangeError`, and an already-aborted signal throws
    * `AbortError`, before the create request, so neither creates a sandbox. The wait starts after
@@ -292,7 +299,24 @@ export type SandboxCreateInput = SandboxSourceInput & {
 };
 
 /** A sandbox's state when the call returned. Call `get()` for its current status. */
-export type Sandbox = components["schemas"]["sandbox"];
+export type Sandbox = components["schemas"]["sandboxDetailResponse"];
+
+/** A sandbox port that is reachable from the internet, and its public URL. */
+export type SandboxExposedPort = components["schemas"]["sandboxExposedPort"];
+
+/** Options for `ports.expose`, `ports.hide` and `ports.get`. */
+export type SandboxPortInput = {
+  sandboxId: string;
+  /** From 1 to 65535. */
+  port: number;
+  ownerId?: `tea-${string}`;
+};
+
+/** Options for `ports.list`. */
+export type SandboxPortListInput = {
+  sandboxId: string;
+  ownerId?: `tea-${string}`;
+};
 
 /** Options for `waitUntilRunning` and `snapshots.waitUntilAvailable`. */
 export type SandboxWaitOptions = {
@@ -836,6 +860,93 @@ export class SandboxSnapshotsClient {
 }
 
 /**
+ * Ports of a sandbox that are reachable from the internet. Reach it as `render.sandboxes.ports`.
+ * Errors work as on `SandboxesClient`.
+ */
+export class SandboxPortsClient {
+  constructor(
+    private readonly apiClient: Client<paths>,
+    private readonly defaultOwnerId?: string,
+  ) {}
+
+  /**
+   * Makes a port of the sandbox reachable from the internet and returns its public URL. The URL
+   * serves HTTP and WebSocket traffic to whatever listens on the port. Exposing a port that is
+   * already exposed returns it without a change.
+   *
+   * @throws SandboxPortLimitExceededError if the sandbox already exposes as many ports as it can.
+   * @throws ClientError with `statusCode` 404 if the sandbox does not exist.
+   */
+  async expose({ sandboxId, port, ownerId }: SandboxPortInput): Promise<SandboxExposedPort> {
+    return unwrapPort(
+      await this.apiClient.PUT("/sandboxes/{sandboxId}/ports/{port}", {
+        params: {
+          path: { sandboxId, port },
+          ...optionalOwnerIdQuery(ownerId, this.defaultOwnerId),
+        },
+      }),
+      `Failed to expose port ${port}`,
+    );
+  }
+
+  /**
+   * Removes the public URL of a port and closes its open connections. The process that listens on
+   * the port continues to run. Hiding a port that is not exposed succeeds.
+   *
+   * @throws ClientError with `statusCode` 404 if the sandbox does not exist.
+   * @throws ServerError if the API cannot confirm that the connections are closed. The port is
+   * hidden; retry to confirm.
+   */
+  async hide({ sandboxId, port, ownerId }: SandboxPortInput): Promise<void> {
+    const { error, response } = await this.apiClient.DELETE("/sandboxes/{sandboxId}/ports/{port}", {
+      params: {
+        path: { sandboxId, port },
+        ...optionalOwnerIdQuery(ownerId, this.defaultOwnerId),
+      },
+    });
+    if (error !== undefined || !response.ok) {
+      throw getPortApiError(error, response, `Failed to hide port ${port}`);
+    }
+  }
+
+  /**
+   * Returns an exposed port and its public URL.
+   *
+   * @throws SandboxPortNotExposedError if the port is not exposed.
+   * @throws ClientError with `statusCode` 404 if the sandbox does not exist.
+   */
+  async get({ sandboxId, port, ownerId }: SandboxPortInput): Promise<SandboxExposedPort> {
+    return unwrapPort(
+      await this.apiClient.GET("/sandboxes/{sandboxId}/ports/{port}", {
+        params: {
+          path: { sandboxId, port },
+          ...optionalOwnerIdQuery(ownerId, this.defaultOwnerId),
+        },
+      }),
+      `Failed to get port ${port}`,
+    );
+  }
+
+  /**
+   * Lists the exposed ports of a sandbox and their public URLs. Returns an empty list if the
+   * sandbox exposes none.
+   *
+   * @throws ClientError with `statusCode` 404 if the sandbox does not exist.
+   */
+  async list({ sandboxId, ownerId }: SandboxPortListInput): Promise<SandboxExposedPort[]> {
+    return unwrapPort(
+      await this.apiClient.GET("/sandboxes/{sandboxId}/ports", {
+        params: {
+          path: { sandboxId },
+          ...optionalOwnerIdQuery(ownerId, this.defaultOwnerId),
+        },
+      }),
+      "Failed to list ports",
+    );
+  }
+}
+
+/**
  * Images that sandboxes start from. Reach it as `render.sandboxes.images`. Errors work as on
  * `SandboxesClient`.
  */
@@ -1129,6 +1240,7 @@ export class SandboxCredentialsClient {
  */
 export class SandboxesClient {
   public readonly snapshots: SandboxSnapshotsClient;
+  public readonly ports: SandboxPortsClient;
   public readonly images: SandboxImagesClient;
   public readonly credentials: SandboxCredentialsClient;
   /** @deprecated Use `images`. */
@@ -1144,6 +1256,7 @@ export class SandboxesClient {
     this.defaultOwnerId = defaultOwnerId;
     this.defaultRegion = defaultRegion;
     this.snapshots = new SandboxSnapshotsClient(apiClient, defaultOwnerId);
+    this.ports = new SandboxPortsClient(apiClient, defaultOwnerId);
     this.images = new SandboxImagesClient(apiClient);
     this.credentials = new SandboxCredentialsClient(apiClient);
     this.builds = new SandboxBuildsClient(apiClient);
@@ -1222,6 +1335,7 @@ export class SandboxesClient {
         : { idleTimeoutSeconds: input.idleTimeoutSeconds }),
       ...(input.networkPolicy ? { networkPolicy: input.networkPolicy } : {}),
       ...(input.env ? { env: input.env } : {}),
+      ...(input.exposePorts ? { exposed_ports: input.exposePorts.map(tcpPort) } : {}),
       ...(input.snapshotId ? { snapshotId: input.snapshotId } : {}),
       ...(input.snapshotName === undefined ? {} : { snapshotName: input.snapshotName }),
       ...(input.image === undefined
@@ -1974,4 +2088,35 @@ function getTypedApiError(
     return createNotFoundError(apiError);
   }
   return apiError;
+}
+
+function tcpPort(port: number): components["schemas"]["sandboxPort"] {
+  return { protocol: "tcp", port };
+}
+
+function unwrapPort<T>(
+  { data, error, response }: { data?: T; error?: unknown; response: Response },
+  context: string,
+): T {
+  if (error !== undefined || !response.ok || data === undefined) {
+    throw getPortApiError(error, response, context);
+  }
+  return data;
+}
+
+function getPortApiError(error: unknown, response: Response, context: string): Error {
+  const apiError = getTypedApiError(error, response, context);
+  if (!(apiError instanceof ClientError) || apiError.code !== "port_limit_exceeded") {
+    return apiError;
+  }
+
+  const body = error as { limit?: unknown; usage?: unknown };
+  return new SandboxPortLimitExceededError(
+    apiError.message,
+    apiError.statusCode,
+    typeof body.limit === "number" ? body.limit : undefined,
+    typeof body.usage === "number" ? body.usage : undefined,
+    apiError.response,
+    apiError.code,
+  );
 }
