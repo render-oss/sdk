@@ -284,7 +284,7 @@ export type SandboxCreateInput = SandboxSourceInput & {
   env?: Record<string, string>;
   /**
    * Ports to make reachable from the internet when the sandbox starts, at most 10. Each port
-   * gets a public URL, which the returned sandbox lists in `exposed_ports`. Use `ports` to change
+   * gets a public URL, which the returned sandbox lists in `exposedPorts`. Use `ports` to change
    * them later.
    */
   exposePorts?: number[];
@@ -1335,7 +1335,7 @@ export class SandboxesClient {
         : { idleTimeoutSeconds: input.idleTimeoutSeconds }),
       ...(input.networkPolicy ? { networkPolicy: input.networkPolicy } : {}),
       ...(input.env ? { env: input.env } : {}),
-      ...(input.exposePorts ? { exposed_ports: input.exposePorts.map(tcpPort) } : {}),
+      ...(input.exposePorts ? { exposedPorts: input.exposePorts.map(tcpPort) } : {}),
       ...(input.snapshotId ? { snapshotId: input.snapshotId } : {}),
       ...(input.snapshotName === undefined ? {} : { snapshotName: input.snapshotName }),
       ...(input.image === undefined

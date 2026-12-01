@@ -134,7 +134,7 @@ class SandboxPOST:
         if network_policy is not UNSET:
             field_dict["networkPolicy"] = network_policy
         if exposed_ports is not UNSET:
-            field_dict["exposed_ports"] = exposed_ports
+            field_dict["exposedPorts"] = exposed_ports
         if plan is not UNSET:
             field_dict["plan"] = plan
         if timeout_seconds is not UNSET:
@@ -177,7 +177,7 @@ class SandboxPOST:
         else:
             network_policy = SandboxNetworkPolicyPOST.from_dict(_network_policy)
 
-        _exposed_ports = d.pop("exposed_ports", UNSET)
+        _exposed_ports = d.pop("exposedPorts", UNSET)
         exposed_ports: list[SandboxPort] | Unset = UNSET
         if _exposed_ports is not UNSET:
             exposed_ports = []

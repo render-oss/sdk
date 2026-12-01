@@ -135,7 +135,7 @@ class SandboxDetailResponse:
         if shared_filesystems is not UNSET:
             field_dict["sharedFilesystems"] = shared_filesystems
         if exposed_ports is not UNSET:
-            field_dict["exposed_ports"] = exposed_ports
+            field_dict["exposedPorts"] = exposed_ports
 
         return field_dict
 
@@ -210,7 +210,7 @@ class SandboxDetailResponse:
 
                 shared_filesystems.append(shared_filesystems_item)
 
-        _exposed_ports = d.pop("exposed_ports", UNSET)
+        _exposed_ports = d.pop("exposedPorts", UNSET)
         exposed_ports: list[SandboxExposedPort] | Unset = UNSET
         if _exposed_ports is not UNSET:
             exposed_ports = []

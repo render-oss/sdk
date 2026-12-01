@@ -551,7 +551,7 @@ describe("SandboxesClient", () => {
       ];
       const apiClient = mockApiClient("POST", {
         status: 201,
-        data: { id: "sbx-123", exposed_ports: exposedPorts },
+        data: { id: "sbx-123", exposedPorts },
       });
       const client = new SandboxesClient(apiClient, "tea-test");
 
@@ -560,13 +560,13 @@ describe("SandboxesClient", () => {
       expect(apiClient.POST).toHaveBeenCalledWith("/sandboxes", {
         body: {
           ownerId: "tea-test",
-          exposed_ports: [
+          exposedPorts: [
             { protocol: "tcp", port: 8080 },
             { protocol: "tcp", port: 6080 },
           ],
         },
       });
-      expect(sandbox.exposed_ports).toEqual(exposedPorts);
+      expect(sandbox.exposedPorts).toEqual(exposedPorts);
     });
 
     it("accepts and forwards a plan unknown to the SDK", async () => {

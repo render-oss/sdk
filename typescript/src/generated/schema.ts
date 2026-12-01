@@ -1524,7 +1524,7 @@ export interface components {
             name?: string;
             networkPolicy?: components["schemas"]["sandboxNetworkPolicyPOST"];
             /** @description Ports to expose through public ingress when the sandbox starts. Defaults to none, including when creating a sandbox from a snapshot. Use the sandbox's ports endpoints to change them later. */
-            exposed_ports?: components["schemas"]["sandboxPorts"];
+            exposedPorts?: components["schemas"]["sandboxPorts"];
             /** @description The compute plan for the sandbox. See `sandboxPlan` for known values. */
             plan?: components["schemas"]["sandboxPlan"] | string;
             /**
@@ -1562,7 +1562,7 @@ export interface components {
         sandboxExposedPorts: components["schemas"]["sandboxExposedPort"][];
         sandboxDetailResponse: components["schemas"]["sandbox"] & {
             /** @description The exposed ports and their URLs, present when the workspace can use sandbox ingress. */
-            exposed_ports?: components["schemas"]["sandboxExposedPorts"];
+            exposedPorts?: components["schemas"]["sandboxExposedPorts"];
         };
         /** @description A group of sandboxes in a workspace that share a region, concurrency limit, and credentials. */
         sandboxGroup: {

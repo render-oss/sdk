@@ -174,13 +174,13 @@ async def test_create_sends_expose_ports_as_tcp_and_returns_their_urls(make_clie
     def handler(request: httpx2.Request) -> httpx2.Response:
         captured["body"] = json.loads(request.content)
         return httpx2.Response(
-            201, json={**SANDBOX_JSON, "exposed_ports": exposed_ports_response}
+            201, json={**SANDBOX_JSON, "exposedPorts": exposed_ports_response}
         )
 
     client = make_client(handler)
     sandbox = await _resolve(client.create(expose_ports=[8080, 6080]))
 
-    assert captured["body"]["exposed_ports"] == [
+    assert captured["body"]["exposedPorts"] == [
         {"protocol": "tcp", "port": 8080},
         {"protocol": "tcp", "port": 6080},
     ]
