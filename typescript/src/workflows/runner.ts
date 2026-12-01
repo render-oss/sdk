@@ -1,7 +1,7 @@
 import { RenderError } from "../errors.js";
 import { markSdkStarted } from "../startup.js";
 import { TaskExecutor } from "./executor.js";
-import { markServerStarted } from "./task.js";
+import { markServerStarted, markTaskExecutionStarted } from "./task.js";
 
 /**
  * Start the task server and listen for task execution requests
@@ -25,7 +25,7 @@ export async function startTaskServer(): Promise<void> {
     await executor.registerTasks();
   } else if (mode === "run") {
     // Run task mode
-    if ((await executor.executeTask()) === "stopped") {
+    if ((await executor.executeTask(markTaskExecutionStarted)) === "stopped") {
       await waitToBeStopped();
     }
   } else {

@@ -285,3 +285,88 @@ describe("TaskExecutor", () => {
     expect(server.callbacks[0]?.error?.details).toBe("handler exploded");
   });
 });
+
+describe("task server auto-start", () => {
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.RENDER_SDK_MODE = "run";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    process.env = { ...env };
+  });
+
+  async function autoStart(
+    register: (modules: { task: typeof task; flow: typeof import("./flow.js").flow }) => void,
+  ): Promise<ReturnType<typeof vi.spyOn>> {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const exited = new Promise((resolve) =>
+      vi.spyOn(process, "exit").mockImplementation((code) => {
+        resolve(code);
+        return undefined as never;
+      }),
+    );
+    const { task: freshTask } = await import("./task.js");
+    const { flow } = await import("./flow.js");
+    register({ task: freshTask, flow });
+    await expect(exited).resolves.toBe(1);
+    return error;
+  }
+
+  it.each([
+    ["the flow rejects its input", ["not-a-duration"]],
+    ["the input is not an array", "not-a-duration"],
+  ])("logs an execution failure when %s", async (_, input) => {
+    const server = new FakeWorkflowServer("sleepExample", input);
+    server.runIds = { is_workflow: true };
+    await server.start();
+    process.env.RENDER_SDK_SOCKET_PATH = server.socketPath;
+
+    const error = await autoStart(({ flow }) =>
+      flow({ name: "sleepExample" }, (_ctx, duration: string) => {
+        throw new Error(`Invalid duration: ${duration}`);
+      }),
+    );
+    await server.stop();
+
+    expect(server.callbacks).toHaveLength(1);
+    expect(error).toHaveBeenCalledWith("Task execution failed:", expect.any(Error));
+    expect(error).not.toHaveBeenCalledWith("Failed to start task server:", expect.anything());
+  });
+
+  it("logs a startup failure when input can't be fetched", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rnd-"));
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 400;
+      res.end("input unavailable");
+    });
+    process.env.RENDER_SDK_SOCKET_PATH = join(dir, "s.sock");
+    await new Promise<void>((resolve) =>
+      server.listen(process.env.RENDER_SDK_SOCKET_PATH, resolve),
+    );
+
+    const error = await autoStart(({ task: freshTask }) =>
+      freshTask({ name: "neverRuns" }, () => null),
+    );
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+
+    expect(error).toHaveBeenCalledWith("Failed to start task server:", expect.any(Error));
+    expect(error).not.toHaveBeenCalledWith("Task execution failed:", expect.anything());
+  });
+
+  it("logs a startup failure when the mode is unsupported", async () => {
+    process.env.RENDER_SDK_SOCKET_PATH = join(tmpdir(), "rnd-unused.sock");
+    process.env.RENDER_SDK_MODE = "unsupported";
+
+    const error = await autoStart(({ task: freshTask }) =>
+      freshTask({ name: "neverRuns" }, () => null),
+    );
+
+    expect(error).toHaveBeenCalledWith("Failed to start task server:", expect.any(Error));
+    expect(error).not.toHaveBeenCalledWith("Task execution failed:", expect.anything());
+  });
+});

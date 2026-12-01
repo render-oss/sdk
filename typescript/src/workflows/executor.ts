@@ -76,12 +76,13 @@ export class TaskExecutor {
   /**
    * Execute a single task
    */
-  async executeTask(): Promise<ExecutionOutcome> {
+  async executeTask(onExecutionStarted: () => void = () => {}): Promise<ExecutionOutcome> {
     const registry = TaskRegistry.getInstance();
 
     try {
       // Get task input
       const input = await this.udsClient.getInput();
+      onExecutionStarted();
       const taskName = input.task_name;
       const inputData = argsFromWire(taskName, decodeArgs(input.input));
 

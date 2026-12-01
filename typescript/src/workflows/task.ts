@@ -10,12 +10,17 @@ let autoStartScheduled = false;
  * Flag to track if the server has started (set after startTaskServer completes)
  */
 let serverStarted = false;
+let taskExecutionStarted = false;
 
 /**
  * Mark the server as started (called by runner after successful start)
  */
 export function markServerStarted(): void {
   serverStarted = true;
+}
+
+export function markTaskExecutionStarted(): void {
+  taskExecutionStarted = true;
 }
 
 /**
@@ -90,7 +95,10 @@ export function registerAndScheduleStart(kind: string, name: string, register: (
       try {
         await startTaskServer();
       } catch (error) {
-        console.error("Failed to start task server:", error);
+        console.error(
+          taskExecutionStarted ? "Task execution failed:" : "Failed to start task server:",
+          error,
+        );
         process.exit(1);
       }
     });
