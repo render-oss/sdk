@@ -26,9 +26,12 @@ type Client struct {
 	region   string
 
 	// Service clients
-	Workflows    *WorkflowsService
-	Sandboxes    *SandboxClient
-	Experimental *ExperimentalService
+	Workflows *WorkflowsService
+	Sandboxes *SandboxClient
+	// SharedFilesystems manages shared filesystems. Shared filesystems are
+	// currently in alpha and the API is subject to change.
+	SharedFilesystems *SharedFilesystemClient
+	Experimental      *ExperimentalService
 }
 
 type ClientOption func(*Client) error
@@ -136,6 +139,7 @@ func NewClient(options ...ClientOption) (*Client, error) {
 
 	renderClient.Workflows = &WorkflowsService{client: renderClient}
 	renderClient.Sandboxes = newSandboxClient(renderClient)
+	renderClient.SharedFilesystems = &SharedFilesystemClient{client: renderClient}
 	renderClient.Experimental = newExperimentalService(renderClient)
 
 	return renderClient, nil
@@ -170,6 +174,7 @@ func NewSocketClient(unixSocketPath string) (*Client, error) {
 
 	renderClient.Workflows = &WorkflowsService{client: renderClient}
 	renderClient.Sandboxes = newSandboxClient(renderClient)
+	renderClient.SharedFilesystems = &SharedFilesystemClient{client: renderClient}
 	renderClient.Experimental = newExperimentalService(renderClient)
 	return renderClient, nil
 }

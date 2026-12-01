@@ -54,6 +54,23 @@ page, err := client.Sandboxes.List(ctx, &render.ListSandboxesOptions{
 Names aren't unique, so `List` can return several sandboxes. Use `sandbox.ID`
 to address one.
 
+## Sandbox shared filesystems
+
+Mount a shared filesystem by name. The first sandbox to use a name creates the
+filesystem in the workspace; later sandboxes that use the same name share it.
+
+```go
+sandbox, err := client.Sandboxes.Create(ctx, render.CreateSandboxParams{
+    SharedFilesystems: []render.SharedFilesystemMount{
+        {Name: "data", MountPath: "/data"},
+    },
+})
+
+filesystems, err := client.SharedFilesystems.List(ctx)
+```
+
+A sandbox can mount at most one shared filesystem.
+
 ## Development
 
 ### Generating the OpenAPI spec

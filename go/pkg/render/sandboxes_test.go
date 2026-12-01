@@ -379,6 +379,46 @@ func TestSandboxName(t *testing.T) {
 	require.Equal(t, "my-agent", page.Sandboxes[1].Name)
 }
 
+func TestSandboxSharedFilesystemsCreate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mounts []SharedFilesystemMount
+		wire   string
+	}{
+		{name: "nil omits the field"},
+		{name: "one mount", mounts: []SharedFilesystemMount{{Name: "data", MountPath: "/data"}}, wire: `[{"name":"data","mountPath":"/data"}]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(UseLocalDev, "")
+			t.Setenv(LocalDevURL, "")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "/v1/sandboxes", r.URL.Path)
+				var body map[string]json.RawMessage
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				response := sandboxJSON
+				if tt.wire == "" {
+					require.NotContains(t, body, "sharedFilesystems")
+				} else {
+					require.JSONEq(t, tt.wire, string(body["sharedFilesystems"]))
+					response = sandboxJSON[:len(sandboxJSON)-1] + `,"sharedFilesystems":` + tt.wire + `}`
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				_, _ = w.Write([]byte(response))
+			}))
+			defer server.Close()
+			client, err := NewClient(WithToken("test"), WithBaseURL(server.URL), WithOwnerID("tea-1"))
+			require.NoError(t, err)
+
+			sandbox, err := client.Sandboxes.Create(context.Background(), CreateSandboxParams{SharedFilesystems: tt.mounts})
+
+			require.NoError(t, err)
+			require.Equal(t, tt.mounts, sandbox.SharedFilesystems)
+		})
+	}
+}
+
 func TestSnapshotCreateKind(t *testing.T) {
 	tests := []struct {
 		name string

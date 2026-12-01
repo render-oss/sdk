@@ -89,20 +89,30 @@ type NetworkPolicy struct {
 	Rules []EgressRule
 }
 
+// SharedFilesystemMount mounts a workspace shared filesystem in a sandbox.
+// The first sandbox to use Name creates the filesystem; later sandboxes in
+// the workspace that use the same Name share it.
+type SharedFilesystemMount struct {
+	Name string
+	// MountPath is an absolute path in the sandbox, e.g. /data.
+	MountPath string
+}
+
 // Sandbox is a sandbox as returned by Create, FromID, and List.
 type Sandbox struct {
 	SandboxGroupID string
 	ID             string
 	// Name is the label set at create, or "" if none was set. Names aren't
 	// unique; use ID to address the sandbox.
-	Name           string
-	Status         string
-	Plan           string
-	NetworkPolicy  NetworkPolicy
-	Region         string
-	TimeoutSeconds int
-	CreatedAt      time.Time
-	TerminatedAt   *time.Time
+	Name              string
+	Status            string
+	Plan              string
+	NetworkPolicy     NetworkPolicy
+	Region            string
+	TimeoutSeconds    int
+	CreatedAt         time.Time
+	TerminatedAt      *time.Time
+	SharedFilesystems []SharedFilesystemMount
 }
 
 // SandboxList is a page of sandboxes. NextCursor is nil when the page is empty.
@@ -201,6 +211,9 @@ type CreateSandboxParams struct {
 	// version with that name in the sandbox group. Mutually exclusive with the
 	// snapshot fields.
 	Image string
+	// SharedFilesystems are mounted in the sandbox. The API accepts at most one.
+	// Shared filesystems are currently in alpha and the API is subject to change.
+	SharedFilesystems []SharedFilesystemMount
 }
 
 // ListSandboxesOptions filters and pages ListSandboxes.
@@ -328,6 +341,13 @@ func (s *SandboxClient) Create(ctx context.Context, params CreateSandboxParams) 
 		body.BuildId = &params.Image
 	} else if params.Image != "" {
 		body.BuildName = &params.Image
+	}
+	if len(params.SharedFilesystems) > 0 {
+		mounts := make([]sandboxes.SandboxSharedFilesystem, 0, len(params.SharedFilesystems))
+		for _, mount := range params.SharedFilesystems {
+			mounts = append(mounts, sandboxes.SandboxSharedFilesystem{Name: mount.Name, MountPath: mount.MountPath})
+		}
+		body.SharedFilesystems = &mounts
 	}
 
 	resp, err := s.client.internal.CreateSandboxWithResponse(ctx, body)
@@ -781,7 +801,7 @@ func toSandbox(m sandboxes.Sandbox) *Sandbox {
 	if m.Name != nil {
 		name = *m.Name
 	}
-	return &Sandbox{
+	sandbox := &Sandbox{
 		SandboxGroupID: groupID,
 		ID:             m.Id,
 		Name:           name,
@@ -793,6 +813,12 @@ func toSandbox(m sandboxes.Sandbox) *Sandbox {
 		CreatedAt:      m.CreatedAt,
 		TerminatedAt:   m.TerminatedAt,
 	}
+	if m.SharedFilesystems != nil {
+		for _, mount := range *m.SharedFilesystems {
+			sandbox.SharedFilesystems = append(sandbox.SharedFilesystems, SharedFilesystemMount{Name: mount.Name, MountPath: mount.MountPath})
+		}
+	}
+	return sandbox
 }
 
 // toSandboxDetail converts the create and retrieve response. It adds
