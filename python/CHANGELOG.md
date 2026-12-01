@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.12.0] - 2026-11-30
+
+### Added
+
+- (Sandboxes) `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns an `ExposedPort`, on the async and sync clients. A sandbox can expose up to 10 ports; past that it raises `PortLimitExceededError`, with `limit` and `usage`.
+- (Sandboxes) `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
+- (Sandboxes) `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
+- (Sandboxes) `sandboxes.create()` accepts `expose_ports` to expose ports when the sandbox starts. `Sandbox.exposed_ports` lists them with their URLs. It is always empty on the sandboxes from `sandboxes.list()`.
+
 ## [1.11.0] - 2026-11-24
 
 ### Added
