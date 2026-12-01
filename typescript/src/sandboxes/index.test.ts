@@ -569,6 +569,18 @@ describe("SandboxesClient", () => {
       expect(sandbox.exposedPorts).toEqual(exposedPorts);
     });
 
+    it("forwards shared filesystems", async () => {
+      const apiClient = mockApiClient("POST", { status: 201, data: { id: "sbx-123" } });
+      const client = new SandboxesClient(apiClient, "tea-test");
+      const sharedFilesystems = [{ name: "data", mountPath: "/data" }];
+
+      await client.create({ sharedFilesystems });
+
+      expect(apiClient.POST).toHaveBeenCalledWith("/sandboxes", {
+        body: { ownerId: "tea-test", sharedFilesystems },
+      });
+    });
+
     it("accepts and forwards a plan unknown to the SDK", async () => {
       expectTypeOf<{ plan: "32c-64g" }>().toExtend<SandboxCreateInput>();
       const apiClient = mockApiClient("POST", { status: 201, data: { id: "sbx-123" } });

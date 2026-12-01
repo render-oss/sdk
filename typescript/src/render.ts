@@ -3,6 +3,7 @@ import { RenderError } from "./errors.js";
 import { ExperimentalClient } from "./experimental/experimental.js";
 import type { paths } from "./generated/schema.js";
 import { SandboxesClient } from "./sandboxes/index.js";
+import { SharedFilesystemsClient } from "./sharedFilesystems/index.js";
 import { createApiClient } from "./utils/create-api-client.js";
 import { getBaseUrl } from "./utils/get-base-url.js";
 import { isLocalDev } from "./utils/is-local-dev.js";
@@ -15,6 +16,11 @@ import type { ClientOptions } from "./workflows/client/types.js";
 export class Render {
   public readonly workflows: WorkflowsClient;
   public readonly sandboxes: SandboxesClient;
+  /**
+   * Manages shared filesystems. Shared filesystems are currently in alpha and the API is subject
+   * to change.
+   */
+  public readonly sharedFilesystems: SharedFilesystemsClient;
   public readonly experimental: ExperimentalClient;
 
   private readonly apiClient: Client<paths>;
@@ -37,6 +43,7 @@ export class Render {
     const defaultOwnerId = options?.ownerId || process.env.RENDER_WORKSPACE_ID || undefined;
     const defaultRegion = options?.region || process.env.RENDER_REGION || undefined;
     this.sandboxes = new SandboxesClient(this.apiClient, defaultOwnerId, defaultRegion);
+    this.sharedFilesystems = new SharedFilesystemsClient(this.apiClient, defaultOwnerId);
     this.experimental = new ExperimentalClient(this.apiClient, defaultOwnerId, defaultRegion);
   }
 }

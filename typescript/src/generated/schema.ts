@@ -295,6 +295,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/shared-filesystems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List shared filesystems
+         * @description List the shared filesystems in a single workspace.
+         */
+        get: operations["list-shared-filesystems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandbox-groups": {
         parameters: {
             query?: never;
@@ -1563,6 +1583,33 @@ export interface components {
         sandboxDetailResponse: components["schemas"]["sandbox"] & {
             /** @description The exposed ports and their URLs, present when the workspace can use sandbox ingress. */
             exposedPorts?: components["schemas"]["sandboxExposedPorts"];
+        };
+        /** @example sfs-cph1rs3idesc73a2b2mg */
+        sharedFilesystemId: string;
+        sharedFilesystem: {
+            id: components["schemas"]["sharedFilesystemId"];
+            /**
+             * @description The ID of the workspace this filesystem belongs to.
+             * @example tea-cph1rs3idesc73a2b2mg
+             */
+            ownerId: string;
+            /**
+             * @description Name of the filesystem, unique in the workspace. Workloads mount
+             *     the filesystem by this name.
+             * @example data
+             */
+            name: string;
+            /**
+             * @description Render region the filesystem lives in. Only workloads in this
+             *     region can mount it.
+             * @example oregon
+             */
+            region: string;
+            /**
+             * Format: date-time
+             * @example 2026-10-22T18:30:00Z
+             */
+            createdAt: string;
         };
         /** @description A group of sandboxes in a workspace that share a region, concurrency limit, and credentials. */
         sandboxGroup: {
@@ -3039,6 +3086,36 @@ export interface operations {
                     "application/json": components["schemas"]["error"];
                 };
             };
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    "list-shared-filesystems": {
+        parameters: {
+            query: {
+                /** @description The ID of the workspace whose shared filesystems to return. */
+                ownerId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sharedFilesystem"][];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];

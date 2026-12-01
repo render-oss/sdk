@@ -57,6 +57,7 @@ export {
   SandboxPortsClient,
   type SandboxRegistryCredential,
   type SandboxRegistryCredentials,
+  type SandboxSharedFilesystem,
   type SandboxSnapshot,
   type SandboxSnapshotCreateInput,
   type SandboxSnapshotDeleteInput,
@@ -71,6 +72,11 @@ export {
   type SandboxUploadOptions,
   type SandboxWaitOptions,
 } from "./sandboxes/index.js";
+export {
+  type SharedFilesystem,
+  type SharedFilesystemListInput,
+  SharedFilesystemsClient,
+} from "./sharedFilesystems/index.js";
 export { getUserAgent, VERSION } from "./version.js";
 
 markImportFinished();

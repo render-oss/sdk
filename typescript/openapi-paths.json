@@ -29,6 +29,7 @@
     "/sandboxes/{sandboxId}/snapshots",
     "/sandboxes/{sandboxId}/suspend",
     "/sandboxes/{sandboxId}/terminate",
+    "/shared-filesystems",
     "/task-runs",
     "/task-runs/{taskRunId}"
   ]

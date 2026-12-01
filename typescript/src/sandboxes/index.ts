@@ -258,6 +258,12 @@ export type SandboxNetworkPolicy =
   | { type: "allow-all" | "deny-all"; rules?: never }
   | { type: "allow-list"; rules: SandboxEgressRule[] };
 
+/**
+ * A workspace shared filesystem mounted in a sandbox. The first sandbox to use a name creates
+ * the filesystem, and later sandboxes in the workspace that use the same name share it.
+ */
+export type SandboxSharedFilesystem = components["schemas"]["sandboxSharedFilesystem"];
+
 /** Options for creating a sandbox. Unset fields fall back to the API's defaults. */
 export type SandboxCreateInput = SandboxSourceInput & {
   /** Omit to use the workspace's default group. */
@@ -288,6 +294,11 @@ export type SandboxCreateInput = SandboxSourceInput & {
    * them later.
    */
   exposePorts?: number[];
+  /**
+   * Shared filesystems to mount, like `[{ name: "data", mountPath: "/data" }]`. At most one.
+   * Shared filesystems are currently in alpha and the API is subject to change.
+   */
+  sharedFilesystems?: SandboxSharedFilesystem[];
   /**
    * Resolve only once the sandbox is `running`, as `waitUntilRunning` does. `true` uses the
    * default wait options. Bad options throw `RangeError`, and an already-aborted signal throws
@@ -1345,6 +1356,7 @@ export class SandboxesClient {
           : { buildName: input.image }),
       ...(input.buildId === undefined ? {} : { buildId: input.buildId }),
       ...(input.buildName === undefined ? {} : { buildName: input.buildName }),
+      ...(input.sharedFilesystems ? { sharedFilesystems: input.sharedFilesystems } : {}),
     } as components["schemas"]["sandboxPOST"];
     const sandbox = unwrap(
       await this.apiClient.POST("/sandboxes", { body }),
