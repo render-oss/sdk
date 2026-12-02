@@ -2,10 +2,12 @@
 from render.client.tests.test_render import (
     Render as Render,
     SyncExperimentalService as SyncExperimentalService,
+    SyncSharedFilesystemClient as SyncSharedFilesystemClient,
     SyncWorkflowsService as SyncWorkflowsService,
     mock_authenticated_client as mock_authenticated_client,
     render as render,
     test_render_creates_sync_experimental_service as test_render_creates_sync_experimental_service,
+    test_render_creates_sync_shared_filesystems_client as test_render_creates_sync_shared_filesystems_client,
     test_render_creates_sync_workflows_service as test_render_creates_sync_workflows_service,
     test_render_exposes_client as test_render_exposes_client,
     test_render_requires_token as test_render_requires_token,

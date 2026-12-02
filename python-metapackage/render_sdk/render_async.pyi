@@ -4,6 +4,7 @@ from render.render_async import (
     ExperimentalService as ExperimentalService,
     RenderAsync as RenderAsync,
     SandboxClient as SandboxClient,
+    SharedFilesystemClient as SharedFilesystemClient,
     TYPE_CHECKING as TYPE_CHECKING,
     WorkflowsService as WorkflowsService,
 )

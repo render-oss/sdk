@@ -38,6 +38,7 @@ from render.sandbox.types import (
     SandboxList,
     SandboxPlan,
     SandboxWaitOptions,
+    SharedFilesystemMount,
     Snapshot,
     SnapshotList,
 )
@@ -103,6 +104,7 @@ class SandboxClient:
         build_name: str | None = None,
         sandbox_group_id: str | None = None,
         expose_ports: Sequence[int] | None = None,
+        shared_filesystems: Sequence[SharedFilesystemMount] | None = None,
         wait: bool | SandboxWaitOptions = False,
     ) -> Sandbox:
         """Creates a sandbox and returns its initial state.
@@ -140,6 +142,12 @@ class SandboxClient:
         the sandbox starts, at most 10. Each port gets a public URL, which the
         returned sandbox lists in exposed_ports. Use ports to change them
         later.
+
+        shared_filesystems mounts workspace shared filesystems by name, like
+        ``[SharedFilesystemMount(name="data", mount_path="/data")]``. The first
+        sandbox to use a name creates the filesystem, and later sandboxes in the
+        workspace that use the same name share it. The API accepts at most one.
+        Shared filesystems are currently in alpha and the API is subject to change.
 
         wait returns the sandbox only once it is running, as wait_until_running
         does. True uses the default wait; a SandboxWaitOptions sets its timeout
@@ -204,6 +212,7 @@ class SandboxClient:
             sandbox_group_id=sandbox_group_id,
             name=name,
             expose_ports=expose_ports,
+            shared_filesystems=shared_filesystems,
         )
         if wait_settings is None:
             return sandbox

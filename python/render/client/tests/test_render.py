@@ -6,6 +6,7 @@ import pytest
 from render.client.workflows_sync import SyncWorkflowsService
 from render.experimental.experimental_sync import SyncExperimentalService
 from render.render import Render
+from render.shared_filesystem.client_sync import SyncSharedFilesystemClient
 
 
 @pytest.fixture
@@ -30,6 +31,10 @@ def test_render_creates_sync_workflows_service(render):
 
 def test_render_creates_sync_experimental_service(render):
     assert isinstance(render.experimental, SyncExperimentalService)
+
+
+def test_render_creates_sync_shared_filesystems_client(render):
+    assert isinstance(render.shared_filesystems, SyncSharedFilesystemClient)
 
 
 def test_render_exposes_client(render):

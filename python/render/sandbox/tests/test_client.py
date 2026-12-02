@@ -25,6 +25,7 @@ from render.sandbox.types import (
     NetworkPolicy,
     SandboxExecExit,
     SandboxExecOutput,
+    SharedFilesystemMount,
 )
 
 SANDBOX_JSON = {
@@ -227,6 +228,41 @@ async def test_create_sends_env_in_post_body():
     await client.create(env={"FOO": "bar", "BAZ": "qux"})
 
     assert captured["body"]["env"] == {"FOO": "bar", "BAZ": "qux"}
+
+
+@pytest.mark.asyncio
+async def test_create_sends_shared_filesystems_and_returns_them():
+    captured = {}
+    mounts = [{"name": "data", "mountPath": "/data"}]
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx2.Response(201, json={**SANDBOX_JSON, "sharedFilesystems": mounts})
+
+    client = _sandbox_client(handler)
+    sandbox = await client.create(
+        shared_filesystems=[SharedFilesystemMount(name="data", mount_path="/data")]
+    )
+
+    assert captured["body"]["sharedFilesystems"] == mounts
+    assert sandbox.shared_filesystems == [
+        SharedFilesystemMount(name="data", mount_path="/data")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_omits_shared_filesystems_by_default():
+    captured = {}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx2.Response(201, json=SANDBOX_JSON)
+
+    client = _sandbox_client(handler)
+    sandbox = await client.create()
+
+    assert "sharedFilesystems" not in captured["body"]
+    assert sandbox.shared_filesystems == []
 
 
 @pytest.mark.asyncio

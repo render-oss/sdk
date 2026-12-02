@@ -5,6 +5,7 @@ from render.client.client import (
     ExperimentalService as ExperimentalService,
     PublicApiClient as PublicApiClient,
     SandboxClient as SandboxClient,
+    SharedFilesystemClient as SharedFilesystemClient,
     WorkflowsService as WorkflowsService,
     get_user_agent as get_user_agent,
 )

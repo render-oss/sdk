@@ -24,6 +24,7 @@ from render.sandbox.client_sync import (
     SandboxWaitOptions as SandboxWaitOptions,
     SandboxWaitTimeoutError as SandboxWaitTimeoutError,
     Sequence as Sequence,
+    SharedFilesystemMount as SharedFilesystemMount,
     Snapshot as Snapshot,
     SnapshotCreateWaitError as SnapshotCreateWaitError,
     SnapshotList as SnapshotList,

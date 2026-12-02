@@ -118,6 +118,9 @@ from render.public_api.models.sandbox_port_limit_error import SandboxPortLimitEr
 from render.public_api.models.sandbox_port_protocol import SandboxPortProtocol
 from render.public_api.models.sandbox_post import SandboxPOST
 from render.public_api.models.sandbox_post_env import SandboxPOSTEnv
+from render.public_api.models.sandbox_shared_filesystem import (
+    SandboxSharedFilesystem,
+)
 from render.public_api.models.sandbox_snapshot import (
     SandboxSnapshot as GeneratedSandboxSnapshot,
 )
@@ -184,6 +187,7 @@ from render.sandbox.types import (
     SandboxGroup,
     SandboxGroupList,
     SandboxList,
+    SharedFilesystemMount,
     Snapshot,
     SnapshotList,
 )
@@ -291,6 +295,10 @@ def _to_sandbox(model: GeneratedSandbox | SandboxDetailResponse) -> Sandbox:
         created_at=model.created_at,
         terminated_at=_set_or_none(model.terminated_at),
         exposed_ports=[_to_exposed_port(port) for port in exposed_ports],
+        shared_filesystems=[
+            SharedFilesystemMount(name=mount.name, mount_path=mount.mount_path)
+            for mount in _set_or_none(model.shared_filesystems) or []
+        ],
     )
 
 
@@ -510,6 +518,7 @@ class SandboxApi:
         sandbox_group_id: str | None = None,
         name: str | None = None,
         expose_ports: Sequence[int] | None = None,
+        shared_filesystems: Sequence[SharedFilesystemMount] | None = None,
     ) -> Sandbox:
         body = SandboxPOST(owner_id=owner_id)
         if expose_ports is not None:
@@ -539,6 +548,11 @@ class SandboxApi:
             body.build_id = image_id
         if image_name is not None:
             body.build_name = image_name
+        if shared_filesystems is not None:
+            body.shared_filesystems = [
+                SandboxSharedFilesystem(name=mount.name, mount_path=mount.mount_path)
+                for mount in shared_filesystems
+            ]
 
         with request_errors("create sandbox"):
             response = await create_sandbox.asyncio_detailed(

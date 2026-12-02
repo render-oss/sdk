@@ -61,6 +61,7 @@ __all__ = [
     "SandboxPlan",
     "SandboxWaitOptions",
     "SandboxWaitTimeoutError",
+    "SharedFilesystemMount",
     "Snapshot",
     "SnapshotClient",
     "SnapshotCreateWaitError",

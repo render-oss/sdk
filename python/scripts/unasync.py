@@ -33,6 +33,14 @@ FILE_PAIRS = [
         SDK_ROOT / "render" / "sandbox" / "client.py",
         SDK_ROOT / "render" / "sandbox" / "client_sync.py",
     ),
+    (
+        SDK_ROOT / "render" / "shared_filesystem" / "api.py",
+        SDK_ROOT / "render" / "shared_filesystem" / "api_sync.py",
+    ),
+    (
+        SDK_ROOT / "render" / "shared_filesystem" / "client.py",
+        SDK_ROOT / "render" / "shared_filesystem" / "client_sync.py",
+    ),
 ]
 
 # Simple string replacements applied line-by-line
@@ -58,6 +66,10 @@ SYNTAX_REPLACEMENTS = [
     (
         "from render.sandbox.api import",
         "from render.sandbox.api_sync import",
+    ),
+    (
+        "from render.shared_filesystem.api import",
+        "from render.shared_filesystem.api_sync import",
     ),
     # Import path renames
     (
@@ -87,6 +99,8 @@ CLASS_RENAMES = [
     ("ImageClient", "SyncImageClient"),
     ("BuildClient", "SyncBuildClient"),
     ("CredentialClient", "SyncCredentialClient"),
+    ("SharedFilesystemClient", "SyncSharedFilesystemClient"),
+    ("SharedFilesystemApi", "SyncSharedFilesystemApi"),
 ]
 
 HEADER = (

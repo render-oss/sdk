@@ -52,6 +52,19 @@ class ExposedPort:
 
 
 @dataclass
+class SharedFilesystemMount:
+    """A workspace shared filesystem mounted in a sandbox.
+
+    The first sandbox to use a name creates the filesystem; later sandboxes in
+    the workspace that use the same name share it. mount_path is an absolute
+    path in the sandbox, such as ``/data``.
+    """
+
+    name: str
+    mount_path: str
+
+
+@dataclass
 class Sandbox:
     """A sandbox as returned by create, from_id, and list."""
 
@@ -70,6 +83,7 @@ class Sandbox:
     # The ports reachable from the internet. list does not return them, so a
     # sandbox from list always has an empty list.
     exposed_ports: list[ExposedPort] = field(default_factory=list)
+    shared_filesystems: list[SharedFilesystemMount] = field(default_factory=list)
 
 
 @dataclass

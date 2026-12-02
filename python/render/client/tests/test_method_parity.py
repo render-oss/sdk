@@ -41,6 +41,12 @@ from render.sandbox.client_sync import (
     SyncSandboxClient,
     SyncSnapshotClient,
 )
+from render.shared_filesystem.api import SharedFilesystemApi
+from render.shared_filesystem.api_sync import SyncSharedFilesystemApi
+from render.shared_filesystem.client import SharedFilesystemClient
+from render.shared_filesystem.client_sync import (
+    SyncSharedFilesystemClient,
+)
 
 # All async/sync class pairs. Add new pairs here when creating a new service.
 ASYNC_SYNC_PAIRS = [
@@ -57,6 +63,8 @@ ASYNC_SYNC_PAIRS = [
     (ImageClient, SyncImageClient),
     (BuildClient, SyncBuildClient),
     (CredentialClient, SyncCredentialClient),
+    (SharedFilesystemApi, SyncSharedFilesystemApi),
+    (SharedFilesystemClient, SyncSharedFilesystemClient),
 ]
 
 # Modules that contain async service classes. If you add a new module with
@@ -68,6 +76,8 @@ _ASYNC_SERVICE_MODULES = [
     "render.experimental.object.client",
     "render.sandbox.api",
     "render.sandbox.client",
+    "render.shared_filesystem.api",
+    "render.shared_filesystem.client",
 ]
 
 

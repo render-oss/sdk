@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from render.client.workflows import WorkflowsService
     from render.experimental import ExperimentalService
     from render.sandbox.client import SandboxClient
+    from render.shared_filesystem.client import SharedFilesystemClient
 
 
 class RenderAsync:
@@ -79,6 +80,14 @@ class RenderAsync:
     def sandboxes(self) -> SandboxClient:
         """API for creating and managing sandboxes."""
         return self._client.sandboxes
+
+    @property
+    def shared_filesystems(self) -> SharedFilesystemClient:
+        """API for managing the workspace's shared filesystems.
+
+        Shared filesystems are currently in alpha and the API is subject to change.
+        """
+        return self._client.shared_filesystems
 
     @property
     def experimental(self) -> ExperimentalService:

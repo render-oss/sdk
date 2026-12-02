@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from render.client.workflows_sync import SyncWorkflowsService
     from render.experimental.experimental_sync import SyncExperimentalService
     from render.sandbox.client_sync import SyncSandboxClient
+    from render.shared_filesystem.client_sync import SyncSharedFilesystemClient
 
 
 class Render:
@@ -56,6 +57,7 @@ class Render:
         from render.client.workflows_sync import SyncWorkflowsService
         from render.experimental.experimental_sync import SyncExperimentalService
         from render.sandbox.client_sync import SyncSandboxClient
+        from render.shared_filesystem.client_sync import SyncSharedFilesystemClient
 
         self._client = Client(
             token=token, base_url=base_url, owner_id=owner_id, region=region
@@ -65,6 +67,10 @@ class Render:
             self._client.internal,
             default_owner_id=self._client.owner_id,
             default_region=self._client.region,
+        )
+        self._shared_filesystems = SyncSharedFilesystemClient(
+            self._client.internal,
+            default_owner_id=self._client.owner_id,
         )
         self._experimental = SyncExperimentalService(self._client)
 
@@ -86,6 +92,14 @@ class Render:
     def sandboxes(self) -> SyncSandboxClient:
         """API for creating and managing sandboxes."""
         return self._sandboxes
+
+    @property
+    def shared_filesystems(self) -> SyncSharedFilesystemClient:
+        """API for managing the workspace's shared filesystems.
+
+        Shared filesystems are currently in alpha and the API is subject to change.
+        """
+        return self._shared_filesystems
 
     @property
     def experimental(self) -> SyncExperimentalService:

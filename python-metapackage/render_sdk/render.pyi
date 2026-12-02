@@ -4,6 +4,7 @@ from render.render import (
     Render as Render,
     SyncExperimentalService as SyncExperimentalService,
     SyncSandboxClient as SyncSandboxClient,
+    SyncSharedFilesystemClient as SyncSharedFilesystemClient,
     SyncWorkflowsService as SyncWorkflowsService,
     TYPE_CHECKING as TYPE_CHECKING,
 )

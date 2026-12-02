@@ -30,6 +30,7 @@ from render.sandbox.client import (
     SandboxWaitOptions as SandboxWaitOptions,
     SandboxWaitTimeoutError as SandboxWaitTimeoutError,
     Sequence as Sequence,
+    SharedFilesystemMount as SharedFilesystemMount,
     Snapshot as Snapshot,
     SnapshotClient as SnapshotClient,
     SnapshotCreateWaitError as SnapshotCreateWaitError,

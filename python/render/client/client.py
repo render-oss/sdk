@@ -10,6 +10,7 @@ from render.experimental.experimental import ExperimentalService
 from render.public_api.client import AuthenticatedClient
 from render.public_api.client import Client as PublicApiClient
 from render.sandbox.client import SandboxClient
+from render.shared_filesystem.client import SharedFilesystemClient
 from render.version import get_user_agent
 
 
@@ -25,6 +26,7 @@ class Client:
         base_url: The API base URL
         workflows: Service client for workflow operations
         sandboxes: Client for sandbox operations
+        shared_filesystems: Client for managing shared filesystems
         experimental: Service client for experimental features
     """
 
@@ -113,5 +115,9 @@ class Client:
             self.internal,
             default_owner_id=self.owner_id,
             default_region=self.region,
+        )
+        self.shared_filesystems = SharedFilesystemClient(
+            self.internal,
+            default_owner_id=self.owner_id,
         )
         self.experimental = ExperimentalService(self)

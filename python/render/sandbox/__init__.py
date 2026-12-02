@@ -68,6 +68,7 @@ from render.sandbox.types import (
     SandboxList,
     SandboxPlan,
     SandboxWaitOptions,
+    SharedFilesystemMount,
     Snapshot,
     SnapshotList,
 )
@@ -121,6 +122,7 @@ __all__ = [
     "SandboxPlan",
     "SandboxWaitOptions",
     "SandboxWaitTimeoutError",
+    "SharedFilesystemMount",
     "Snapshot",
     "SnapshotClient",
     "SnapshotCreateWaitError",

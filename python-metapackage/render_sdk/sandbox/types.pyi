@@ -24,6 +24,7 @@ from render.sandbox.types import (
     SandboxList as SandboxList,
     SandboxPlan as SandboxPlan,
     SandboxWaitOptions as SandboxWaitOptions,
+    SharedFilesystemMount as SharedFilesystemMount,
     Snapshot as Snapshot,
     SnapshotList as SnapshotList,
     dataclass as dataclass,
