@@ -39,8 +39,8 @@ class SandboxPOST:
             Use 0 to disable the runtime timeout. Positive values must be between 60 and 2592000 (30 days). Defaults to
             86400, or to the source sandbox's runtime timeout when creating a sandbox from a snapshot.
         idle_timeout_seconds (int | Unset): The number of seconds of inactivity before Render suspends the sandbox. Use
-            0 to disable automatic idle suspension. Positive values must be between 300 and 86400. Defaults to 900, or to
-            the source sandbox's idle timeout when creating a sandbox from a snapshot.
+            0 to disable automatic idle suspension. Positive values must be between 60 and 86400. Defaults to 900, or to the
+            source sandbox's idle timeout when creating a sandbox from a snapshot.
         env (SandboxPOSTEnv | Unset): The environment variables to set when creating the sandbox.
         snapshot_id (str | Unset): The ID of the sandbox snapshot. Example: snp-cph1rs3idesc73a2b2mg.
         snapshot_name (str | Unset): A case-sensitive name for snapshots in a sandbox group, up to 64 characters. Must
