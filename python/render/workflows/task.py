@@ -183,7 +183,7 @@ class TaskRegistry:
         workflow: bool = False,
     ) -> str:
         """Register a task function, or a flow when ``workflow`` is set."""
-        task_name = name or func.__name__
+        task_name = name or func.__name__  # ty: ignore[missing-attribute]
 
         _verify_signature(func, task_name)
         parameters = self._extract_parameters(func)
@@ -227,7 +227,7 @@ class TaskDefinition(Generic[P, R]):
         #
         # The ignore is because update_wrapper is typed for callable wrappers,
         # and a definition is deliberately not callable.
-        functools.update_wrapper(self, func)  # type: ignore[arg-type]
+        functools.update_wrapper(self, func)  # ty: ignore[invalid-argument-type]
         self.func = func
         self.name = name
 

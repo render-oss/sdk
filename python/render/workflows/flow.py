@@ -28,7 +28,7 @@ class FlowDefinition(Generic[P, R]):
     ) -> None:
         # Same ordering as TaskDefinition: update_wrapper copies func.__dict__
         # over this object, so the assignments below come after it.
-        functools.update_wrapper(self, func)  # type: ignore[arg-type]
+        functools.update_wrapper(self, func)  # ty: ignore[invalid-argument-type]
         self.func = func
         self.name = name
 

@@ -21,7 +21,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -237,7 +237,7 @@ def _translate_errors_sync(
 
 
 @contextlib.contextmanager
-def _translated(operation: str) -> Iterator[None]:
+def _translated(operation: str) -> Generator[None, None, None]:
     try:
         yield
     # `socket.timeout` is an alias for the built-in ``TimeoutError``;

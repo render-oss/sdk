@@ -252,7 +252,7 @@ class Workflows:
         )
 
         def decorator(f: Callable[..., Any]) -> FlowDefinition:
-            flow_name = name or f.__name__
+            flow_name = name or f.__name__  # ty: ignore[missing-attribute]
             if inspect.iscoroutinefunction(f):
                 raise ValueError(
                     f"Flow '{flow_name}' must be a sync function. "

@@ -14,6 +14,7 @@ more than the mechanical transformation, so both are written out.
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import tarfile
 import threading
@@ -242,7 +243,7 @@ async def aiter_file(path: str | os.PathLike[str]) -> AsyncIterator[bytes]:
     # open() is offloaded like the reads: on a stalled network mount it blocks
     # for as long as the mount does, and on the loop thread that stalls every
     # other task, not just this upload.
-    handle = await asyncio.to_thread(open, path, "rb")
+    handle = await asyncio.to_thread(functools.partial(open, path, "rb"))
     try:
         while True:
             chunk = await asyncio.to_thread(handle.read, CHUNK_SIZE)

@@ -27,7 +27,9 @@ async def retry_with_backoff(
     None only if every attempt returned None."""
     retry = 0
     while True:
-        logger.debug(f"Calling {fn.__name__} (retry {retry}/{max_retries})")
+        logger.debug(
+            f"Calling {getattr(fn, '__name__', fn)} (retry {retry}/{max_retries})"
+        )
         try:
             result = await fn()
         except exempted_exceptions:
@@ -55,7 +57,9 @@ def retry_with_backoff_sync(
     None only if every attempt returned None."""
     retry = 0
     while True:
-        logger.debug(f"Calling {fn.__name__} (retry {retry}/{max_retries})")
+        logger.debug(
+            f"Calling {getattr(fn, '__name__', fn)} (retry {retry}/{max_retries})"
+        )
         try:
             result = fn()
         except exempted_exceptions:
