@@ -7,4 +7,5 @@ from render.shared_filesystem.client import (
     SharedFilesystemApi as SharedFilesystemApi,
     SharedFilesystemClient as SharedFilesystemClient,
     TYPE_CHECKING as TYPE_CHECKING,
+    _SharedFilesystemList as _SharedFilesystemList,
 )

@@ -17,9 +17,10 @@ from render.shared_filesystem.types import SharedFilesystem
 if TYPE_CHECKING:
     from render.public_api.client import AuthenticatedClient, Client
 
-# Aliased at module scope so the annotation on _list_api_call resolves the
-# builtin list, not the SharedFilesystemApi.list method in the class body.
+# Aliased at module scope so annotations in the class body resolve the
+# builtin list, not the SharedFilesystemApi.list method that shadows it.
 _GeneratedSharedFilesystemList = list[GeneratedSharedFilesystem]
+_SharedFilesystemList = list[SharedFilesystem]
 
 
 def _to_shared_filesystem(model: GeneratedSharedFilesystem) -> SharedFilesystem:
@@ -36,7 +37,7 @@ class SharedFilesystemApi:
     def __init__(self, client: AuthenticatedClient | Client):
         self.client = client
 
-    async def list(self, owner_id: str) -> list[SharedFilesystem]:
+    async def list(self, owner_id: str) -> _SharedFilesystemList:
         response = await self._list_api_call(owner_id)
         parsed = response.parsed
         if not isinstance(parsed, list):

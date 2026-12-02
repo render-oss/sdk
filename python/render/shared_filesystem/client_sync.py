@@ -13,6 +13,10 @@ from render.shared_filesystem.types import SharedFilesystem
 if TYPE_CHECKING:
     from render.public_api.client import AuthenticatedClient, Client
 
+# Aliased at module scope so annotations in the class body resolve the
+# builtin list, not the SyncSharedFilesystemClient.list method that shadows it.
+_SharedFilesystemList = list[SharedFilesystem]
+
 
 class SyncSharedFilesystemClient:
     """High-level client for managing Render shared filesystems.
@@ -32,7 +36,7 @@ class SyncSharedFilesystemClient:
         self.api = SyncSharedFilesystemApi(client)
         self._default_owner_id = default_owner_id
 
-    def list(self, *, owner_id: str | None = None) -> list[SharedFilesystem]:
+    def list(self, *, owner_id: str | None = None) -> _SharedFilesystemList:
         """Lists the shared filesystems in the workspace.
 
         owner_id defaults to the client's workspace.
