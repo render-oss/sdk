@@ -3435,25 +3435,53 @@ describe("SandboxesClient", () => {
       expect(GET).toHaveBeenCalledTimes(3);
     });
 
-    // Doubling from 250 ms keeps short waits fast while a slow one stays
-    // under the API rate limit.
-    it("doubles the polling interval up to 2 seconds", async () => {
-      const GET = vi.fn().mockResolvedValue(sandboxWithStatus("creating"));
+    // A sandbox is usually running within a second, so checking every 100 ms
+    // at first returns soon after it is. Doubling after that keeps a slow
+    // wait from checking more often than it needs to.
+    it("polls every 100 ms for 2 seconds, then starts doubling", async () => {
+      const calledAt: number[] = [];
+      const GET = vi.fn(async () => {
+        calledAt.push(Date.now());
+        return sandboxWithStatus("creating");
+      });
       const client = new SandboxesClient({ GET } as unknown as Client<paths>, "tea-default");
 
-      const waiting = client.waitUntilRunning("sbx-123", { timeoutMs: 10_000 });
+      // Checks run at 0, 100, …, 2000, 2100 and 2300 ms; the next would be at 2700.
+      const waiting = client.waitUntilRunning("sbx-123", { timeoutMs: 2500 });
       const assertion = expect(waiting).rejects.toBeInstanceOf(SandboxWaitTimeoutError);
+      await vi.advanceTimersByTimeAsync(2500);
+      await assertion;
+
+      const delays = calledAt.slice(1).map((t, i) => t - calledAt[i]);
+      // 2s worth of 100s (21, counting the check at 2000 ms), then a 200
+      expect(delays).toEqual([
+        100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100,
+        100, 100, 100, 200,
+      ]);
+    });
+
+    // A snapshot capture takes seconds, so holding the delay at 100 ms for the
+    // first 2 seconds, as a sandbox wait does, would only add requests.
+    it("snapshots.waitUntilAvailable doubles from the first check", async () => {
+      const GET = vi.fn().mockResolvedValue(snapshotWithStatus("creating"));
+      const client = new SandboxesClient({ GET } as unknown as Client<paths>, "tea-default");
+
+      const waiting = client.snapshots.waitUntilAvailable(
+        { sandboxGroupId: "sbg-123", snapshotId: SNAPSHOT.id },
+        { timeoutMs: 5000 },
+      );
+      const assertion = expect(waiting).rejects.toBeInstanceOf(SandboxSnapshotWaitTimeoutError);
       const callsAt = async (ms: number) => {
         await vi.advanceTimersByTimeAsync(ms - Date.now());
         return GET.mock.calls.length;
       };
       const start = Date.now();
       const counts = [];
-      for (const ms of [0, 250, 750, 1750, 3750, 5750, 7750]) {
+      for (const ms of [0, 100, 300, 700, 1500, 3100]) {
         counts.push(await callsAt(start + ms));
       }
-      expect(counts).toEqual([1, 2, 3, 4, 5, 6, 7]);
-      await vi.advanceTimersByTimeAsync(10_000);
+      expect(counts).toEqual([1, 2, 3, 4, 5, 6]);
+      await vi.advanceTimersByTimeAsync(5000);
       await assertion;
     });
 

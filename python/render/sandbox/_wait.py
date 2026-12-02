@@ -32,8 +32,14 @@ DEFAULT_SANDBOX_TIMEOUT_SECONDS = 60.0
 DEFAULT_SNAPSHOT_TIMEOUT_SECONDS = 300.0
 # Matches the CLI's `sandbox-groups images import --wait`.
 DEFAULT_IMAGE_TIMEOUT_SECONDS = 600.0
-DEFAULT_INTERVAL_SECONDS = 0.25
-# The longest delay between checks once the backoff has grown.
+
+# Waits check every DEFAULT_INTERVAL_SECONDS at first and double the delay
+# after each check, up to MAX_BACKOFF_INTERVAL_SECONDS (or the caller's
+# interval, if longer). Sandbox waits keep the first delay fixed for the first
+# SANDBOX_FIXED_PERIOD_SECONDS, so a sandbox that runs within a second or two
+# is seen soon after it does.
+DEFAULT_INTERVAL_SECONDS = 0.1
+SANDBOX_FIXED_PERIOD_SECONDS = 2.0
 MAX_BACKOFF_INTERVAL_SECONDS = 2.0
 
 _T = TypeVar("_T")
@@ -137,9 +143,16 @@ def ready_image(image: Image) -> Image | None:
 class _Schedule:
     """The deadline and backoff for one wait."""
 
-    def __init__(self, timeout_seconds: float, interval_seconds: float) -> None:
+    def __init__(
+        self,
+        timeout_seconds: float,
+        interval_seconds: float,
+        fixed_interval_seconds: float = 0.0,
+    ) -> None:
         validate(timeout_seconds, interval_seconds)
-        self._deadline = monotonic() + timeout_seconds
+        start = monotonic()
+        self._deadline = start + timeout_seconds
+        self._backoff_from = start + fixed_interval_seconds
         self._interval = interval_seconds
         self._max_interval = max(interval_seconds, MAX_BACKOFF_INTERVAL_SECONDS)
 
@@ -147,9 +160,11 @@ class _Schedule:
         return self._deadline - monotonic()
 
     def next_delay(self) -> float:
-        """Return the delay before the next check, and double the one after."""
+        """Return the delay before the next check. Once the fixed period is
+        over, double the one after."""
         delay = min(self._interval, max(self.remaining(), 0.0))
-        self._interval = min(self._interval * 2, self._max_interval)
+        if monotonic() >= self._backoff_from:
+            self._interval = min(self._interval * 2, self._max_interval)
         return delay
 
 
@@ -160,12 +175,13 @@ async def apoll_until(
     timeout_seconds: float,
     interval_seconds: float,
     timeout_error: Callable[[_T | None], Exception],
+    fixed_interval_seconds: float = 0.0,
 ) -> _R:
     """Call load until check returns a value, or raises because it never will.
 
     The deadline also bounds each load, which is cancelled when it runs out.
     """
-    schedule = _Schedule(timeout_seconds, interval_seconds)
+    schedule = _Schedule(timeout_seconds, interval_seconds, fixed_interval_seconds)
     last: _T | None = None
     while True:
         remaining = schedule.remaining()
@@ -193,13 +209,14 @@ def poll_until(
     timeout_seconds: float,
     interval_seconds: float,
     timeout_error: Callable[[_T | None], Exception],
+    fixed_interval_seconds: float = 0.0,
 ) -> _R:
     """Call load until check returns a value, or raises because it never will.
 
     A blocking load can't be cancelled, so one already running when the
     deadline passes finishes first, within the HTTP client's own timeout.
     """
-    schedule = _Schedule(timeout_seconds, interval_seconds)
+    schedule = _Schedule(timeout_seconds, interval_seconds, fixed_interval_seconds)
     last: _T | None = None
     while True:
         if schedule.remaining() <= 0:

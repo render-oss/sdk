@@ -93,7 +93,8 @@ class SandboxWaitOptions:
     timeout_seconds bounds the whole wait, including status checks. None uses
     the default: 60 seconds for a sandbox, 5 minutes for a snapshot.
     interval_seconds is the first delay between checks. It doubles after each
-    check, up to 2 seconds or interval_seconds, whichever is longer.
+    check, up to 2 seconds or interval_seconds, whichever is longer. A sandbox
+    wait keeps it fixed for the first 2 seconds before doubling.
     """
 
     timeout_seconds: float | None = None

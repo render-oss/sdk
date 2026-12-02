@@ -136,19 +136,41 @@ async def test_wait_until_running_polls_until_the_sandbox_runs(make_client, cloc
     assert sandbox.status == "running"
     assert len(api.gets) == 3
     assert api.gets[0].url.params["ownerId"] == "tea-x"
-    assert clock.sleeps == [0.25, 0.5]
+    assert clock.sleeps == [0.1, 0.1]
 
 
-# Doubling from 250 ms keeps short waits fast while a slow one stays under the
-# API rate limit.
+# A sandbox is usually running within a second, so checking every 100 ms at
+# first returns soon after it is. Doubling after that keeps a slow wait from
+# checking more often than it needs to.
 @pytest.mark.asyncio
-async def test_doubles_the_interval_up_to_2_seconds(make_client, clock):
+async def test_polls_every_100ms_for_2_seconds_then_doubles_up_to_2_seconds(
+    make_client, clock
+):
     client = make_client(_Api("creating"))
 
     with pytest.raises(SandboxWaitTimeoutError):
         await _resolve(client.wait_until_running("sbx-abc", timeout_seconds=10))
 
-    assert clock.sleeps == [0.25, 0.5, 1.0, 2.0, 2.0, 2.0, 2.0, 0.25]
+    # 21 checks, not 20: twenty 0.1s steps add up to just under 2.0.
+    assert clock.sleeps == pytest.approx(
+        [0.1] * 21 + [0.2, 0.4, 0.8, 1.6, 2.0, 2.0, 0.9]
+    )
+
+
+# A snapshot capture takes seconds, so holding the delay at 100 ms for the
+# first 2 seconds, as a sandbox wait does, would only add requests.
+@pytest.mark.asyncio
+async def test_snapshot_wait_doubles_from_the_first_check(make_client, clock):
+    client = make_client(_Api(("creating",), snapshot=True))
+
+    with pytest.raises(SnapshotWaitTimeoutError):
+        await _resolve(
+            client.snapshots.wait_until_available(
+                sandbox_group_id="sbg-abc", snapshot_id="snp-abc", timeout_seconds=5
+            )
+        )
+
+    assert clock.sleeps == pytest.approx([0.1, 0.2, 0.4, 0.8, 1.6, 1.9])
 
 
 @pytest.mark.asyncio
@@ -446,7 +468,7 @@ async def test_create_with_wait_passes_options_through(make_client, clock):
     cause = excinfo.value.cause
     assert isinstance(cause, SandboxWaitTimeoutError)
     assert cause.timeout_seconds == 5
-    assert clock.sleeps[:3] == [1, 2, 2]
+    assert clock.sleeps[:3] == [1, 1, 1]
 
 
 @pytest.mark.asyncio

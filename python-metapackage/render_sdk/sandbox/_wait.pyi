@@ -10,6 +10,7 @@ from render.sandbox._wait import (
     ImageFailedError as ImageFailedError,
     MAX_BACKOFF_INTERVAL_SECONDS as MAX_BACKOFF_INTERVAL_SECONDS,
     NamedTuple as NamedTuple,
+    SANDBOX_FIXED_PERIOD_SECONDS as SANDBOX_FIXED_PERIOD_SECONDS,
     Sandbox as Sandbox,
     SandboxNotRunningError as SandboxNotRunningError,
     SandboxWaitOptions as SandboxWaitOptions,

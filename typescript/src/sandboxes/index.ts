@@ -338,7 +338,8 @@ export type SandboxWaitOptions = {
   timeoutMs?: number;
   /**
    * The first delay between status checks. It doubles after each check, up to 2 seconds or
-   * `intervalMs`, whichever is longer. @default 250
+   * `intervalMs`, whichever is longer. A sandbox wait keeps it fixed for the first 2 seconds
+   * before doubling. @default 100
    */
   intervalMs?: number;
   signal?: AbortSignal;
@@ -629,7 +630,12 @@ function optionalOwnerIdQuery(
   return resolved ? { query: { ownerId: resolved } } : {};
 }
 
-const DEFAULT_WAIT_INTERVAL_MS = 250;
+// Waits check every DEFAULT_WAIT_INTERVAL_MS at first and double the delay after each check, up
+// to 2 seconds (or the caller's interval, if longer). Sandbox waits keep the first delay fixed for
+// the first SANDBOX_FIXED_PERIOD_MS, so a sandbox that runs within a second or two is seen soon
+// after it does.
+const DEFAULT_WAIT_INTERVAL_MS = 100;
+const SANDBOX_FIXED_PERIOD_MS = 2000;
 const DEFAULT_SANDBOX_WAIT_TIMEOUT_MS = 60_000;
 const DEFAULT_SNAPSHOT_WAIT_TIMEOUT_MS = 5 * 60_000;
 /** Matches the CLI's `sandbox-groups images import --wait`. */
@@ -1289,6 +1295,7 @@ export class SandboxesClient {
     return pollUntil((signal) => this.get(sandboxId, options.ownerId, signal), runningSandbox, {
       timeoutMs: options.timeoutMs ?? DEFAULT_SANDBOX_WAIT_TIMEOUT_MS,
       intervalMs: options.intervalMs ?? DEFAULT_WAIT_INTERVAL_MS,
+      fixedPeriodMs: SANDBOX_FIXED_PERIOD_MS,
       signal: options.signal,
       timeoutError: (last) =>
         new SandboxWaitTimeoutError(

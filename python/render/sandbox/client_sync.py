@@ -249,8 +249,9 @@ class SyncSandboxClient:
     ) -> Sandbox:
         """Waits until the sandbox is running, so it can run commands, and returns it.
 
-        Checks the status every interval_seconds, doubling the delay after each
-        check up to 2 seconds. timeout_seconds bounds the whole wait, including
+        Checks the status every interval_seconds for the first 2 seconds, then
+        doubles the delay after each check, up to 2 seconds or interval_seconds,
+        whichever is longer. timeout_seconds bounds the whole wait, including
         status checks. Neither SandboxNotRunningError nor SandboxWaitTimeoutError
         terminates the sandbox.
 
@@ -278,6 +279,7 @@ class SyncSandboxClient:
             timeout_seconds=timeout_seconds,
             interval_seconds=interval_seconds,
             timeout_error=timeout_error,
+            fixed_interval_seconds=_wait.SANDBOX_FIXED_PERIOD_SECONDS,
         )
 
     def from_id(self, sandbox_id: str, *, owner_id: str | None = None) -> Sandbox:

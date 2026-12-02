@@ -8,6 +8,8 @@ type PollOptions<T> = {
   intervalMs: number;
   /** The longest delay between checks once the backoff has grown. Defaults to 2 seconds. */
   maxIntervalMs?: number;
+  /** How long `intervalMs` stays fixed before it starts doubling. Defaults to 0. */
+  fixedPeriodMs?: number;
   signal?: AbortSignal;
 } & (
   | {
@@ -119,6 +121,7 @@ export async function pollUntil<T, R>(
     options.intervalMs,
     options.maxIntervalMs ?? DEFAULT_MAX_INTERVAL_MS,
   );
+  const backoffFrom = Date.now() + (options.fixedPeriodMs ?? 0);
   const poll = async () => {
     let intervalMs = options.intervalMs;
     for (;;) {
@@ -132,8 +135,9 @@ export async function pollUntil<T, R>(
       const result = check(value);
       if (result !== undefined) return result;
       scope.throwIfStopped();
+      const backingOff = Date.now() >= backoffFrom;
       await sleep(Math.min(intervalMs, scope.deadline - Date.now()), scope.signal);
-      intervalMs = Math.min(intervalMs * 2, maxIntervalMs);
+      if (backingOff) intervalMs = Math.min(intervalMs * 2, maxIntervalMs);
     }
   };
   try {

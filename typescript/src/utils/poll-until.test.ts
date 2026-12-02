@@ -45,10 +45,17 @@ describe("pollUntil", () => {
       maxIntervalMs: undefined,
       delays: [3000, 3000],
     },
-  ])("backs off and $name", async ({ intervalMs, maxIntervalMs, delays }) => {
+    {
+      name: "holds the interval for fixedPeriodMs before doubling",
+      intervalMs: 500,
+      maxIntervalMs: undefined,
+      fixedPeriodMs: 2000,
+      delays: [500, 500, 500, 500, 500, 1000, 2000],
+    },
+  ])("backs off and $name", async ({ intervalMs, maxIntervalMs, fixedPeriodMs, delays }) => {
     const { load, calledAt } = newLoad(delays.length + 1);
 
-    const result = pollUntil(load, ready, { intervalMs, maxIntervalMs });
+    const result = pollUntil(load, ready, { intervalMs, maxIntervalMs, fixedPeriodMs });
     await vi.advanceTimersByTimeAsync(60_000);
 
     await expect(result).resolves.toBe("ready");
