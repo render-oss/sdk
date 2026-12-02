@@ -4,17 +4,17 @@
 
 ### Added
 
-- (Sandboxes) `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns an `ExposedPort`, on the async and sync clients. A sandbox can expose up to 10 ports; past that it raises `PortLimitExceededError`, with `limit` and `usage`.
-- (Sandboxes) `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
-- (Sandboxes) `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
-- (Sandboxes) `sandboxes.create()` accepts `expose_ports` to expose ports when the sandbox starts. `Sandbox.exposed_ports` lists them with their URLs. It is always empty on the sandboxes from `sandboxes.list()`.
+- (Sandboxes) Alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns an `ExposedPort`, on the async and sync clients. A sandbox can expose up to 10 ports; past that it raises `PortLimitExceededError`, with `limit` and `usage`. This API is in alpha and can change in a minor release.
+- (Sandboxes) Alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
+- (Sandboxes) Alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
+- (Sandboxes) Alpha: `sandboxes.create()` accepts `expose_ports` to expose ports when the sandbox starts. `Sandbox.exposed_ports` lists them with their URLs. It is always empty on the sandboxes from `sandboxes.list()`.
 
 ## [1.11.0] - 2026-11-24
 
 ### Added
 
 - (Sandboxes) `suspend()` starts suspending a running sandbox, on the async and sync clients. It returns once the suspension starts, and also when the sandbox is already `suspending` or `suspended`. It does not wait for `suspended`; retrieve the sandbox with `from_id()` until it is. A sandbox that is not running raises `ClientError` with code `sandbox_not_running`.
-- (REST API) `expose_sandbox_port`, `list_sandbox_ports`, `retrieve_sandbox_port`, and `hide_sandbox_port` manage the ports that a sandbox exposes.
+- (REST API) Alpha: `expose_sandbox_port`, `list_sandbox_ports`, `retrieve_sandbox_port`, and `hide_sandbox_port` manage the ports that a sandbox exposes.
 - (REST API) The logs and metrics functions accept `environment`, `project`, and `region` filters. On `list_logs`, `subscribe_logs`, and `list_logs_values`, `resource` is now optional.
 - (REST API) `trigger_build_source_build` accepts `deploy`, a `BuildDeployInput`. Use its `service_scope` and `service_ids` to deploy only some of the services linked to the build source.
 

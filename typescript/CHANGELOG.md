@@ -8,10 +8,10 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- (Sandboxes) `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns a `SandboxExposedPort`. A sandbox can expose up to 10 ports; past that it throws `SandboxPortLimitExceededError`, with `limit` and `usage`.
-- (Sandboxes) `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
-- (Sandboxes) `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
-- (Sandboxes) `sandboxes.create()` accepts `exposePorts` to expose ports when the sandbox starts. `Sandbox.exposedPorts` lists them with their URLs.
+- (Sandboxes) Alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns a `SandboxExposedPort`. A sandbox can expose up to 10 ports; past that it throws `SandboxPortLimitExceededError`, with `limit` and `usage`. This API is in alpha and can change in a minor release.
+- (Sandboxes) Alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
+- (Sandboxes) Alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
+- (Sandboxes) Alpha: `sandboxes.create()` accepts `exposePorts` to expose ports when the sandbox starts. `Sandbox.exposedPorts` lists them with their URLs.
 - (Sandboxes) `SandboxNotFoundError`, thrown by `sandboxes.get()`, `terminate()`, and `suspend()` when the sandbox does not exist. Before, they threw a plain `ClientError`. It is a `ClientError`, so existing `instanceof ClientError` checks still match.
 
 ## [1.11.0] - 2026-11-24
