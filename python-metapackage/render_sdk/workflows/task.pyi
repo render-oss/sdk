@@ -22,6 +22,7 @@ from render.workflows.task import (
     TaskResult as TaskResult,
     TypeVar as TypeVar,
     _global_registry as _global_registry,
+    _resolve_name as _resolve_name,
     _verify_signature as _verify_signature,
     create_task_decorator as create_task_decorator,
     dataclass as dataclass,

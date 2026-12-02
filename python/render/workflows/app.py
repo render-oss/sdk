@@ -18,6 +18,7 @@ from render.workflows.task import (
     Retry,
     TaskDefinition,
     TaskRegistry,
+    _resolve_name,
     create_task_decorator,
 )
 
@@ -148,6 +149,11 @@ class Workflows:
         Returns:
             The decorated function as a TaskDefinition.
 
+        Raises:
+            ValueError: If the function has no name and ``name`` is not given,
+                its first parameter can't take the context, or a task with
+                the name is already registered.
+
         Example:
             @app.task
             def simple_task(ctx: TaskContext, x: int) -> int:
@@ -231,6 +237,12 @@ class Workflows:
         Returns:
             The decorated function as a FlowDefinition.
 
+        Raises:
+            ValueError: If ``retry`` is set, the function is async, the
+                function has no name and ``name`` is not given, its first
+                parameter can't take the context, or a task with the name is
+                already registered.
+
         Example:
             @app.flow
             def fulfill_order(ctx: FlowContext, order_id: str) -> str:
@@ -252,7 +264,7 @@ class Workflows:
         )
 
         def decorator(f: Callable[..., Any]) -> FlowDefinition:
-            flow_name = name or f.__name__  # ty: ignore[missing-attribute]
+            flow_name = _resolve_name(f, name)
             if inspect.iscoroutinefunction(f):
                 raise ValueError(
                     f"Flow '{flow_name}' must be a sync function. "

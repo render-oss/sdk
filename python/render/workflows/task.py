@@ -95,6 +95,14 @@ class TaskResult:
         return self._error
 
 
+def _resolve_name(func: Callable, name: str | None) -> str:
+    # Matches requireName in the TypeScript SDK.
+    resolved = name or getattr(func, "__name__", None)
+    if not resolved:
+        raise ValueError("Task function must have a name or name must be provided")
+    return resolved
+
+
 def _verify_signature(func: Callable, task_name: str) -> None:
     """Reject tasks that cannot accept a context as their first argument."""
     sig = inspect.signature(func)
@@ -183,7 +191,7 @@ class TaskRegistry:
         workflow: bool = False,
     ) -> str:
         """Register a task function, or a flow when ``workflow`` is set."""
-        task_name = name or func.__name__  # ty: ignore[missing-attribute]
+        task_name = _resolve_name(func, name)
 
         _verify_signature(func, task_name)
         parameters = self._extract_parameters(func)
@@ -326,6 +334,11 @@ def create_task_decorator(registry: TaskRegistry) -> TaskDecorator:
 
         Returns:
             A TaskDefinition wrapping the decorated function
+
+        Raises:
+            ValueError: If the function has no name and ``name`` is not given,
+                its first parameter can't take the context, or a task with
+                the name is already registered.
         """
 
         def decorator(f: Callable[..., Any]) -> TaskDefinition:

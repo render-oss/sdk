@@ -19,6 +19,7 @@ from render.workflows.app import (
     TaskRegistry as TaskRegistry,
     TypeVar as TypeVar,
     Workflows as Workflows,
+    _resolve_name as _resolve_name,
     create_task_decorator as create_task_decorator,
     overload as overload,
     register as register,

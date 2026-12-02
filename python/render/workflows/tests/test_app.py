@@ -1,5 +1,7 @@
 """Tests for the Workflows application class."""
 
+import functools
+
 import pytest
 
 from render.workflows.app import Workflows
@@ -238,6 +240,17 @@ class TestWorkflowsTaskDecorator:
         assert task_info.options.retry == app_retry  # From app default
         assert task_info.options.timeout_seconds == 60  # Overridden
         assert task_info.options.plan == "standard"  # From app default
+
+    def test_task_without_name_asks_for_one(self):
+        def add(ctx, x: int, y: int) -> int:
+            return x + y
+
+        app = Workflows()
+        with pytest.raises(ValueError, match="name must be provided"):
+            app.task(functools.partial(add, y=1))
+
+        app.task(functools.partial(add, y=1), name="add_one")
+        assert app._registry.get_task("add_one") is not None
 
     def test_task_with_custom_name(self):
         """Test that tasks can have custom names."""
