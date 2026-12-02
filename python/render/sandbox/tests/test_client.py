@@ -784,9 +784,17 @@ async def _noop_handler(request: httpx2.Request) -> httpx2.Response:
     raise AssertionError("the API client should not be called in this test")
 
 
+def _exit_handler(request: httpx2.Request) -> httpx2.Response:
+    return httpx2.Response(
+        200,
+        content=b'event: exit\ndata: {"exit_code":0}\n\n',
+        headers={"content-type": "text/event-stream"},
+    )
+
+
 def _patch_proxy(mocker, handler):
-    """Patch the fresh httpx2.AsyncClient that exec uses for the proxy stream."""
-    mocker.patch(
+    """Patch the httpx2.AsyncClient that exec builds for proxy calls."""
+    return mocker.patch(
         "render.sandbox.api.httpx2.AsyncClient",
         return_value=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )
@@ -906,6 +914,68 @@ async def test_exec_proxy_non_2xx_raises_client_error(mocker):
 
     with pytest.raises(ClientError):
         await _collect(client.exec("sbx-123", "hi"))
+
+
+@pytest.mark.asyncio
+async def test_exec_reuses_one_proxy_client_across_calls(mocker):
+    client = _sandbox_client(_noop_handler)
+    mocker.patch.object(
+        client.api, "_mint_run_token", new=mocker.AsyncMock(return_value=CONNECT_JSON)
+    )
+    build = _patch_proxy(mocker, _exit_handler)
+
+    await _collect(client.exec("sbx-123", "true"))
+    await _collect(client.exec("sbx-456", "true"))
+
+    assert build.call_count == 1
+    assert not build.return_value.is_closed
+
+
+@pytest.mark.asyncio
+async def test_exec_reads_the_body_to_the_end_before_yielding_exit(mocker):
+    """httpx2 only reuses an HTTP/1.1 connection whose body was read to the
+    end, and a caller may stop iterating at exit."""
+    state = {"drained": False}
+
+    async def body():
+        yield b'event: exit\ndata: {"exit_code":0}\n\n'
+        # Runs only when the reader asks for more after the exit event.
+        state["drained"] = True
+
+    async def proxy_handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, content=body(), headers={"content-type": "text/event-stream"}
+        )
+
+    client = _sandbox_client(_noop_handler)
+    mocker.patch.object(
+        client.api, "_mint_run_token", new=mocker.AsyncMock(return_value=CONNECT_JSON)
+    )
+    _patch_proxy(mocker, proxy_handler)
+
+    async for event in client.exec("sbx-123", "true"):
+        assert event == SandboxExecExit(exit_code=0)
+        assert state["drained"]
+        break
+
+
+def test_sync_exec_reuses_one_proxy_client_across_calls(mocker):
+    client = _sync_sandbox_client(_noop_handler)
+    # Build the API client before patching httpx2.Client, which it also uses.
+    client.api.client.get_httpx_client()
+    mocker.patch.object(
+        client.api, "_mint_run_token", new=mocker.Mock(return_value=CONNECT_JSON)
+    )
+    build = mocker.patch(
+        "render.sandbox.api_sync.httpx2.Client",
+        return_value=httpx2.Client(transport=httpx2.MockTransport(_exit_handler)),
+    )
+
+    list(client.exec("sbx-123", "true"))
+    list(client.exec("sbx-456", "true"))
+
+    assert build.call_count == 1
+    assert not build.return_value.is_closed
 
 
 @pytest.mark.asyncio

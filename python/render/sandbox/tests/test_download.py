@@ -344,7 +344,7 @@ async def _noop_handler(request: httpx2.Request) -> httpx2.Response:
 
 
 def _patch_proxy(mocker, handler):
-    """Patch the fresh httpx2.AsyncClient the download uses for the proxy stream."""
+    """Patch the httpx2.AsyncClient the download builds for proxy calls."""
     mocker.patch(
         "render.sandbox.api.httpx2.AsyncClient",
         return_value=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
@@ -635,31 +635,24 @@ async def test_copy_from_bounds_the_wait_for_the_next_chunk(tmp_path, mocker):
     """read=None would let a body that stops arriving hang forever."""
     captured = {}
 
-    # Bound before the patch below, so building the stub does not re-enter it.
-    real_async_client = httpx2.AsyncClient
-
-    def fake_client(*args, **kwargs):
-        captured["timeout"] = kwargs["timeout"]
-        return real_async_client(
-            transport=httpx2.MockTransport(
-                lambda request: httpx2.Response(
-                    200,
-                    content=b"payload",
-                    headers={"content-type": "application/octet-stream"},
-                )
-            )
+    async def proxy_handler(request: httpx2.Request) -> httpx2.Response:
+        captured["timeout"] = request.extensions["timeout"]
+        return httpx2.Response(
+            200,
+            content=b"payload",
+            headers={"content-type": "application/octet-stream"},
         )
 
     client = _sandbox_client(_noop_handler)
     mocker.patch.object(
         client.api, "_mint_file_token", new=mocker.AsyncMock(return_value=CONNECT_JSON)
     )
-    mocker.patch("render.sandbox.api.httpx2.AsyncClient", new=fake_client)
+    _patch_proxy(mocker, proxy_handler)
 
     await client.copy_from("sbx-123", "/app/data.txt", tmp_path / "out.txt")
 
-    assert captured["timeout"].read == 45.0
-    assert captured["timeout"].connect == 5.0
+    assert captured["timeout"]["read"] == 45.0
+    assert captured["timeout"]["connect"] == 5.0
 
 
 @pytest.mark.asyncio
