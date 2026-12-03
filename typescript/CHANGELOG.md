@@ -4,14 +4,27 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.13.0] - 2026-12-03
+
+### Added
+
+- (Shared filesystems) Alpha: `sharedFilesystems.create({ name })` creates a shared filesystem by name. If the workspace already has one with that name, it returns that shared filesystem rather than creating a new one. This API is in alpha and can change in a minor release.
+- (Shared filesystems) Alpha: `sharedFilesystems.list()` lists the workspace's shared filesystems. This API is in alpha and can change in a minor release.
+- (Shared filesystems) Alpha: `sandboxes.create()` accepts `sharedFilesystems`, a list of `SandboxSharedFilesystem`, to mount in a new sandbox. Currently, a sandbox can mount at most one shared filesystem. This API is in alpha and can change in a minor release.
+
+### Changed
+
+- (Sandboxes) Waits for a sandbox check every 100 ms for the first 2 seconds, then back off. The default `intervalMs` is now 100 instead of 250.
+- (Workflows) A task or flow that fails after it fetched its input logs `Task execution failed` with the original error. Before, it logged `Failed to start task server`.
+
 ## [1.12.0] - 2026-11-30
 
 ### Added
 
-- (Sandboxes) Alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns a `SandboxExposedPort`. A sandbox can expose up to 10 ports; past that it throws `SandboxPortLimitExceededError`, with `limit` and `usage`. This API is in alpha and can change in a minor release.
-- (Sandboxes) Alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
-- (Sandboxes) Alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
-- (Sandboxes) Alpha: `sandboxes.create()` accepts `exposePorts` to expose ports when the sandbox starts. `Sandbox.exposedPorts` lists them with their URLs.
+- (Sandboxes) Private alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns a `SandboxExposedPort`. A sandbox can expose up to 10 ports; past that it throws `SandboxPortLimitExceededError`, with `limit` and `usage`. This API is in private alpha and can change in a minor release.
+- (Sandboxes) Private alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
+- (Sandboxes) Private alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
+- (Sandboxes) Private alpha: `sandboxes.create()` accepts `exposePorts` to expose ports when the sandbox starts. `Sandbox.exposedPorts` lists them with their URLs.
 - (Sandboxes) `SandboxNotFoundError`, thrown by `sandboxes.get()`, `terminate()`, and `suspend()` when the sandbox does not exist. Before, they threw a plain `ClientError`. It is a `ClientError`, so existing `instanceof ClientError` checks still match.
 
 ## [1.11.0] - 2026-11-24

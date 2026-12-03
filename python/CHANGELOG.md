@@ -1,13 +1,33 @@
 # Changelog
 
+## [1.13.0] - 2026-12-03
+
+### Added
+
+- (Shared filesystems) Alpha: `shared_filesystems.create()` creates a shared filesystem by name. If the workspace already has one with that name, it returns that shared filesystem rather than creating a new one. This API is in alpha and can change in a minor release.
+- (Shared filesystems) Alpha: `shared_filesystems.list()` lists the workspace's shared filesystems. This API is in alpha and can change in a minor release.
+- (Shared filesystems) Alpha: `sandboxes.create()` accepts `shared_filesystems`, a list of `SharedFilesystemMount`, to mount in a new sandbox. `Sandbox.shared_filesystems` lists the mounted filesystems. Import `SharedFilesystemMount` from `render.sandbox`. Currently, a sandbox can mount at most one shared filesystem. This API is in alpha and can change in a minor release.
+- (REST API) `create_shared_filesystem` creates a shared filesystem.
+- (REST API) `WorkflowVersion.commit_id` is the Git commit that a workflow version was built from. It is unset for image-backed versions.
+
+### Changed
+
+- (Sandboxes) Sandbox operations reuse open connections, so calls after the first skip the TLS handshake.
+- (Sandboxes) Waits for a sandbox check every 0.1 seconds for the first 2 seconds, then back off. The default `SandboxWaitOptions.interval_seconds` is now 0.1 instead of 0.25.
+- (REST API) `create_workflow_version` returns the new `WorkflowVersion`. Before, it returned `None`.
+
+### Fixed
+
+- (Workflows) `@app.task` and `@app.flow` raise `ValueError` asking for `name=` when the function has no `__name__`, such as a `functools.partial`. Before, they raised `AttributeError`.
+
 ## [1.12.0] - 2026-11-30
 
 ### Added
 
-- (Sandboxes) Alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns an `ExposedPort`, on the async and sync clients. A sandbox can expose up to 10 ports; past that it raises `PortLimitExceededError`, with `limit` and `usage`. This API is in alpha and can change in a minor release.
-- (Sandboxes) Alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
-- (Sandboxes) Alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
-- (Sandboxes) Alpha: `sandboxes.create()` accepts `expose_ports` to expose ports when the sandbox starts. `Sandbox.exposed_ports` lists them with their URLs. It is always empty on the sandboxes from `sandboxes.list()`.
+- (Sandboxes) Private alpha: `sandboxes.ports.expose()` makes a sandbox port reachable at a public URL and returns an `ExposedPort`, on the async and sync clients. A sandbox can expose up to 10 ports; past that it raises `PortLimitExceededError`, with `limit` and `usage`. This API is in private alpha and can change in a minor release.
+- (Sandboxes) Private alpha: `sandboxes.ports.hide()` removes a port's public URL and closes its open connections. Hiding a port that isn't exposed succeeds.
+- (Sandboxes) Private alpha: `sandboxes.ports.list()` returns a sandbox's exposed ports and their URLs. `sandboxes.ports.get()` returns one.
+- (Sandboxes) Private alpha: `sandboxes.create()` accepts `expose_ports` to expose ports when the sandbox starts. `Sandbox.exposed_ports` lists them with their URLs. It is always empty on the sandboxes from `sandboxes.list()`.
 
 ## [1.11.0] - 2026-11-24
 
