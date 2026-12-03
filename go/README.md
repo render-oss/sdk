@@ -56,10 +56,15 @@ to address one.
 
 ## Sandbox shared filesystems
 
-Mount a shared filesystem by name. The first sandbox to use a name creates the
-filesystem in the workspace; later sandboxes that use the same name share it.
+Mount a shared filesystem by name. Create one ahead of time with
+`SharedFilesystems.Create`, or let the first sandbox that uses a name create it.
+Later sandboxes that use the same name share it.
 
 ```go
+filesystem, err := client.SharedFilesystems.Create(ctx, render.CreateSharedFilesystemParams{
+    Name: "data",
+})
+
 sandbox, err := client.Sandboxes.Create(ctx, render.CreateSandboxParams{
     SharedFilesystems: []render.SharedFilesystemMount{
         {Name: "data", MountPath: "/data"},
@@ -68,6 +73,10 @@ sandbox, err := client.Sandboxes.Create(ctx, render.CreateSandboxParams{
 
 filesystems, err := client.SharedFilesystems.List(ctx)
 ```
+
+`Create` is idempotent: if the workspace already has a filesystem with that
+name, it returns that filesystem. If that filesystem is in a different region,
+`Create` returns an `*APIError` with `StatusCode` 409.
 
 A sandbox can mount at most one shared filesystem.
 

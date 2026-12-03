@@ -2,11 +2,13 @@ package render
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,4 +57,74 @@ func TestSharedFilesystemsList(t *testing.T) {
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestSharedFilesystemsCreate(t *testing.T) {
+	const filesystemJSON = `{"id":"sfs-1","ownerId":"tea-1","name":"data","region":"oregon","createdAt":"2026-10-22T18:30:00Z"}`
+	want := &SharedFilesystem{
+		ID: "sfs-1", OwnerID: "tea-1", Name: "data", Region: "oregon",
+		CreatedAt: time.Date(2026, 10, 22, 18, 30, 0, 0, time.UTC),
+	}
+	tests := []struct {
+		name       string
+		status     int
+		body       string
+		want       *SharedFilesystem
+		wantStatus int
+	}{
+		{name: "creates a filesystem", status: http.StatusCreated, body: filesystemJSON, want: want},
+		{name: "returns the existing filesystem", status: http.StatusOK, body: filesystemJSON, want: want},
+		{name: "name in another region", status: http.StatusConflict, body: `{"message":"shared filesystem exists in a different region"}`, wantStatus: http.StatusConflict},
+		{name: "invalid name", status: http.StatusBadRequest, body: `{"message":"invalid name"}`, wantStatus: http.StatusBadRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(UseLocalDev, "")
+			t.Setenv(LocalDevURL, "")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/v1/shared-filesystems", r.URL.Path)
+				body, err := io.ReadAll(r.Body)
+				if assert.NoError(t, err) {
+					assert.JSONEq(t, `{"ownerId":"tea-1","name":"data"}`, string(body))
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			client, err := NewClient(WithToken("test"), WithBaseURL(server.URL), WithOwnerID("tea-1"))
+			require.NoError(t, err)
+
+			got, err := client.SharedFilesystems.Create(context.Background(), CreateSharedFilesystemParams{Name: "data"})
+
+			if tt.wantStatus != 0 {
+				var apiErr *APIError
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, tt.wantStatus, apiErr.StatusCode)
+				assert.ErrorContains(t, err, "create shared filesystem")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSharedFilesystemsCreate_requiresOwner(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	t.Setenv("RENDER_WORKSPACE_ID", "")
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+	}))
+	defer server.Close()
+	client, err := NewClient(WithToken("test"), WithBaseURL(server.URL))
+	require.NoError(t, err)
+
+	_, err = client.SharedFilesystems.Create(context.Background(), CreateSharedFilesystemParams{Name: "data"})
+
+	require.ErrorContains(t, err, "owner ID is required")
+	assert.Zero(t, requests)
 }
