@@ -41,7 +41,7 @@ dev = [
 ]
 
 [tool.uv]
-exclude-newer = "1 week"
+exclude-newer = "2 days"
 
 # Dev/test must never resolve `render` from PyPI (the name currently hosts an
 # unrelated 2015 package). Ignored by pip and by index consumers of the wheel.

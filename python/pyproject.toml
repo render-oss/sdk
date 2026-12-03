@@ -50,7 +50,7 @@ dev = [
 ]
 
 [tool.uv]
-exclude-newer = "1 week"
+exclude-newer = "2 days"
 
 [tool.hatch.build.targets.wheel]
 packages = ["render"]
