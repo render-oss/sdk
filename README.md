@@ -17,6 +17,7 @@ With the following features
 | Durable Flows  | REST API                                                        | [Released](./python/README.md#durable-flows)                             | [Released](./typescript/README.md#durable-flows)                           |
 | Object Storage | Soon                                                            | [⚠️ Early Access client](./python/render/experimental/object/client.py)  | [⚠️ Early Access client](./typescript/src/experimental/object/client.ts)   |
 | Sandboxes      | Soon                                                            | [Client](./python/render/sandbox/__init__.py)                         | [Client](./typescript/src/index.ts)                                    |
+| Shared filesystems | Soon                                                        | [Client](./python/render/shared_filesystem/__init__.py)               | [Client](./typescript/src/sharedFilesystems/index.ts)                  |
 
 # Quickstart
 

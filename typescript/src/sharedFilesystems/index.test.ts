@@ -21,6 +21,16 @@ function mockGet(result: { status: number; data?: unknown; error?: unknown }): C
   } as unknown as Client<paths>;
 }
 
+function mockPost(result: { status: number; data?: unknown; error?: unknown }): Client<paths> {
+  return {
+    POST: vi.fn().mockResolvedValue({
+      data: result.data,
+      error: result.error,
+      response: new Response(null, { status: result.status }),
+    }),
+  } as unknown as Client<paths>;
+}
+
 describe("SharedFilesystemsClient", () => {
   describe("list", () => {
     it("lists shared filesystems for the requested owner", async () => {
@@ -59,6 +69,53 @@ describe("SharedFilesystemsClient", () => {
       expect(err).toBeInstanceOf(ClientError);
       expect((err as Error).message).toContain(
         "Failed to list shared filesystems in workspace tea-default",
+      );
+    });
+  });
+
+  describe("create", () => {
+    it.each([201, 200])("returns the filesystem on a %i response", async (status) => {
+      const apiClient = mockPost({ status, data: FILESYSTEM });
+      const client = new SharedFilesystemsClient(apiClient, "tea-default");
+
+      await expect(client.create({ name: "data", ownerId: "tea-test" })).resolves.toEqual(
+        FILESYSTEM,
+      );
+      expect(apiClient.POST).toHaveBeenCalledWith("/shared-filesystems", {
+        body: { ownerId: "tea-test", name: "data" },
+      });
+    });
+
+    it("uses the client default owner", async () => {
+      const apiClient = mockPost({ status: 201, data: FILESYSTEM });
+      const client = new SharedFilesystemsClient(apiClient, "tea-default");
+
+      await client.create({ name: "data" });
+      expect(apiClient.POST).toHaveBeenCalledWith("/shared-filesystems", {
+        body: { ownerId: "tea-default", name: "data" },
+      });
+    });
+
+    it("requires an owner", async () => {
+      const apiClient = mockPost({ status: 201, data: FILESYSTEM });
+      const client = new SharedFilesystemsClient(apiClient);
+
+      await expect(client.create({ name: "data" })).rejects.toThrow(RenderError);
+      expect(apiClient.POST).not.toHaveBeenCalled();
+    });
+
+    it("throws a ClientError with status 409 for a name in another region", async () => {
+      const apiClient = mockPost({
+        status: 409,
+        error: { message: "shared filesystem exists in a different region" },
+      });
+      const client = new SharedFilesystemsClient(apiClient, "tea-default");
+
+      const err = await client.create({ name: "data" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ClientError);
+      expect((err as ClientError).statusCode).toBe(409);
+      expect((err as Error).message).toContain(
+        "Failed to create shared filesystem in workspace tea-default",
       );
     });
   });

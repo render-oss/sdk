@@ -74,6 +74,7 @@ export {
 } from "./sandboxes/index.js";
 export {
   type SharedFilesystem,
+  type SharedFilesystemCreateInput,
   type SharedFilesystemListInput,
   SharedFilesystemsClient,
 } from "./sharedFilesystems/index.js";
