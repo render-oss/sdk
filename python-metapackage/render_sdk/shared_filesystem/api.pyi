@@ -8,10 +8,12 @@ from render.shared_filesystem.api import (
     Response as Response,
     SharedFilesystem as SharedFilesystem,
     SharedFilesystemApi as SharedFilesystemApi,
+    SharedFilesystemPOST as SharedFilesystemPOST,
     TYPE_CHECKING as TYPE_CHECKING,
     _GeneratedSharedFilesystemList as _GeneratedSharedFilesystemList,
     _SharedFilesystemList as _SharedFilesystemList,
     _to_shared_filesystem as _to_shared_filesystem,
+    create_shared_filesystem as create_shared_filesystem,
     handle_http_errors as handle_http_errors,
     list_shared_filesystems as list_shared_filesystems,
 )

@@ -19,8 +19,9 @@ _SharedFilesystemList = list[SharedFilesystem]
 class SharedFilesystemClient:
     """High-level client for managing Render shared filesystems.
 
-    A shared filesystem is created the first time a sandbox mounts its name;
-    see the shared_filesystems parameter of SandboxClient.create.
+    Shared filesystems can be created explicitly through this client, or they
+    are created automatically by name the first time a sandbox mounts one (see
+    the shared_filesystems parameter of SandboxClient.create).
 
     Shared filesystems are currently in alpha and the API is subject to change.
     """
@@ -42,9 +43,28 @@ class SharedFilesystemClient:
         Raises:
             RenderError: No owner_id is given and the client has no default.
         """
+        return await self.api.list(self._resolve_owner_id(owner_id))
+
+    async def create(
+        self, name: str, *, owner_id: str | None = None
+    ) -> SharedFilesystem:
+        """Creates a shared filesystem with the given name in the workspace.
+
+        This call is idempotent, so subsequent creates with the same name will
+        return the existing filesystem with that name.
+
+        owner_id defaults to the client's workspace.
+
+        Raises:
+            RenderError: No owner_id is given and the client has no default.
+
+        """
+        return await self.api.create(self._resolve_owner_id(owner_id), name)
+
+    def _resolve_owner_id(self, owner_id: str | None) -> str:
         resolved = owner_id or self._default_owner_id
         if not resolved:
             raise RenderError(
                 "owner_id is required. Provide it as a parameter or set the RENDER_WORKSPACE_ID environment variable."
             )
-        return await self.api.list(resolved)
+        return resolved
