@@ -27,6 +27,7 @@ import (
 	externalRef14 "github.com/render-oss/sdk/go/pkg/render/internal/client/notifications"
 	externalRef15 "github.com/render-oss/sdk/go/pkg/render/internal/client/postgres"
 	externalRef16 "github.com/render-oss/sdk/go/pkg/render/internal/client/sandboxes"
+	externalRef17 "github.com/render-oss/sdk/go/pkg/render/internal/client/sharedfilesystems"
 	externalRef18 "github.com/render-oss/sdk/go/pkg/render/internal/client/storage"
 	externalRef19 "github.com/render-oss/sdk/go/pkg/render/internal/client/webhooks"
 	externalRef20 "github.com/render-oss/sdk/go/pkg/render/internal/client/workflows"
@@ -6131,6 +6132,9 @@ type UpdateSecretFilesForServiceJSONRequestBody = UpdateSecretFilesForServiceJSO
 
 // AddOrUpdateSecretFileJSONRequestBody defines body for AddOrUpdateSecretFile for application/json ContentType.
 type AddOrUpdateSecretFileJSONRequestBody AddOrUpdateSecretFileJSONBody
+
+// CreateSharedFilesystemJSONRequestBody defines body for CreateSharedFilesystem for application/json ContentType.
+type CreateSharedFilesystemJSONRequestBody = externalRef17.SharedFilesystemPOST
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
 type CreateTaskJSONRequestBody = externalRef20.RunTask

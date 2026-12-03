@@ -444,6 +444,7 @@ from .service_type_short import ServiceTypeShort
 from .service_with_cursor import ServiceWithCursor
 from .setup_postgres_replication_response_201 import SetupPostgresReplicationResponse201
 from .shared_filesystem import SharedFilesystem
+from .shared_filesystem_post import SharedFilesystemPOST
 from .snapshot_restore_post import SnapshotRestorePOST
 from .start_flow_run import StartFlowRun
 from .static_site_details import StaticSiteDetails
@@ -942,6 +943,7 @@ __all__ = (
     "ServiceWithCursor",
     "SetupPostgresReplicationResponse201",
     "SharedFilesystem",
+    "SharedFilesystemPOST",
     "SnapshotRestorePOST",
     "StartFlowRun",
     "StaticSiteDetails",

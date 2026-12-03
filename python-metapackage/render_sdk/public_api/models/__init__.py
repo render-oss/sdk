@@ -455,6 +455,7 @@ __all__ = [
     "ServiceWithCursor",
     "SetupPostgresReplicationResponse201",
     "SharedFilesystem",
+    "SharedFilesystemPOST",
     "SnapshotRestorePOST",
     "StartFlowRun",
     "StaticSiteDetails",

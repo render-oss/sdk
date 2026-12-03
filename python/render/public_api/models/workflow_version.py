@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.workflow_version_status import WorkflowVersionStatus
+from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="WorkflowVersion")
 
@@ -21,6 +22,8 @@ class WorkflowVersion:
         name (str):
         created_at (datetime.datetime):
         status (WorkflowVersionStatus):
+        commit_id (str | Unset): The full Git commit ID used to build this workflow version. Omitted for image-backed
+            versions.
     """
 
     id: str
@@ -28,6 +31,7 @@ class WorkflowVersion:
     name: str
     created_at: datetime.datetime
     status: WorkflowVersionStatus
+    commit_id: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,6 +45,8 @@ class WorkflowVersion:
 
         status = self.status.value
 
+        commit_id = self.commit_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -52,6 +58,8 @@ class WorkflowVersion:
                 "status": status,
             }
         )
+        if commit_id is not UNSET:
+            field_dict["commitId"] = commit_id
 
         return field_dict
 
@@ -68,12 +76,15 @@ class WorkflowVersion:
 
         status = WorkflowVersionStatus(d.pop("status"))
 
+        commit_id = d.pop("commitId", UNSET)
+
         workflow_version = cls(
             id=id,
             workflow_id=workflow_id,
             name=name,
             created_at=created_at,
             status=status,
+            commit_id=commit_id,
         )
 
         workflow_version.additional_properties = d

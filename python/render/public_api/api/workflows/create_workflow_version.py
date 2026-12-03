@@ -1,5 +1,5 @@
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any
 
 import httpx2
 
@@ -7,6 +7,7 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.create_version import CreateVersion
 from ...models.error import Error
+from ...models.workflow_version import WorkflowVersion
 from ...types import Response
 
 
@@ -29,10 +30,13 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Any | Error | None:
-    if response.status_code == 202:
-        response_202 = cast(Any, None)
-        return response_202
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Error | WorkflowVersion | None:
+    if response.status_code == 201:
+        response_201 = WorkflowVersion.from_dict(response.json())
+
+        return response_201
 
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
@@ -70,7 +74,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Any | Error]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Response[Error | WorkflowVersion]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -83,7 +89,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: CreateVersion,
-) -> Response[Any | Error]:
+) -> Response[Error | WorkflowVersion]:
     """Deploy a workflow version
 
      Creates and deploys a new version of a workflow.
@@ -96,7 +102,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Error | WorkflowVersion]
     """
 
     kwargs = _get_kwargs(
@@ -114,7 +120,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: CreateVersion,
-) -> Any | Error | None:
+) -> Error | WorkflowVersion | None:
     """Deploy a workflow version
 
      Creates and deploys a new version of a workflow.
@@ -127,7 +133,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Error | WorkflowVersion
     """
 
     return sync_detailed(
@@ -140,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: CreateVersion,
-) -> Response[Any | Error]:
+) -> Response[Error | WorkflowVersion]:
     """Deploy a workflow version
 
      Creates and deploys a new version of a workflow.
@@ -153,7 +159,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[Error | WorkflowVersion]
     """
 
     kwargs = _get_kwargs(
@@ -169,7 +175,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: CreateVersion,
-) -> Any | Error | None:
+) -> Error | WorkflowVersion | None:
     """Deploy a workflow version
 
      Creates and deploys a new version of a workflow.
@@ -182,7 +188,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        Error | WorkflowVersion
     """
 
     return (

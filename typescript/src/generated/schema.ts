@@ -308,7 +308,17 @@ export interface paths {
          */
         get: operations["list-shared-filesystems"];
         put?: never;
-        post?: never;
+        /**
+         * Create shared filesystem
+         * @description Create a shared filesystem in a workspace. The filesystem is placed in
+         *     the region where the workspace's sandboxes run by default.
+         *
+         *     Creating is idempotent. If the workspace already has a filesystem with
+         *     the given name in that region, the request returns it with status 200
+         *     and changes nothing. If the filesystem is in a different region, the
+         *     request fails with status 409.
+         */
+        post: operations["create-shared-filesystem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1610,6 +1620,22 @@ export interface components {
              * @example 2026-10-22T18:30:00Z
              */
             createdAt: string;
+        };
+        sharedFilesystemPOST: {
+            /**
+             * @description The ID of the workspace to create the filesystem in.
+             * @example tea-cph1rs3idesc73a2b2mg
+             */
+            ownerId: string;
+            /**
+             * @description Name of the filesystem, unique in the workspace. Use 1-63
+             *     lowercase letters, digits, or hyphens, starting and ending with
+             *     a letter or digit. If the workspace already has a filesystem
+             *     with this name in the same region, the request returns it and
+             *     changes nothing.
+             * @example data
+             */
+            name: string;
         };
         /** @description A group of sandboxes in a workspace that share a region, concurrency limit, and credentials. */
         sandboxGroup: {
@@ -3116,6 +3142,62 @@ export interface operations {
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    "create-shared-filesystem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "ownerId": "tea-cph1rs3idesc73a2b2mg",
+                 *       "name": "data"
+                 *     }
+                 */
+                "application/json": components["schemas"]["sharedFilesystemPOST"];
+            };
+        };
+        responses: {
+            /** @description The workspace already has a filesystem with this name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sharedFilesystem"];
+                };
+            };
+            /** @description Shared filesystem created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "sfs-cph1rs3idesc73a2b2mg",
+                     *       "ownerId": "tea-cph1rs3idesc73a2b2mg",
+                     *       "name": "data",
+                     *       "region": "oregon",
+                     *       "createdAt": "2026-10-22T18:30:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["sharedFilesystem"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];
