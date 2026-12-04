@@ -12,6 +12,7 @@ class ErrorCode(StrEnum):
     IMAGE_IN_USE = "image_in_use"
     INSUFFICIENT_TOKEN_SCOPE = "insufficient_token_scope"
     INVALID_CURSOR = "invalid_cursor"
+    INVALID_IDLE_TIMEOUT_SECONDS = "invalid_idle_timeout_seconds"
     INVALID_LIMIT = "invalid_limit"
     INVALID_OWNER_ID = "invalid_owner_id"
     INVALID_SANDBOX_GROUP_ID = "invalid_sandbox_group_id"

@@ -799,8 +799,8 @@ export interface paths {
             path: {
                 /** @description The ID of the sandbox. */
                 sandboxId: components["parameters"]["sandboxId"];
-                /** @description The command run operation to authorize. Use `sync` for a buffered response or `stream` for server-sent events. */
-                operation: "sync" | "stream";
+                /** @description The command run operation to authorize. Use `sync` for a buffered response, `stream` for server-sent events, or `session` for a WebSocket that also carries the command's stdin. */
+                operation: "sync" | "stream" | "session";
             };
             cookie?: never;
         };
@@ -809,6 +809,7 @@ export interface paths {
         /**
          * Create a connect token for a sandbox run
          * @description Create a short-lived connect token for a command run in this sandbox. Send the command to the URL in the response, using the token as the bearer token. The token authorizes only the requested operation.
+         *     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1` subprotocol. The command runs while the connection stays open, and the caller can write to its stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that started before sessions were available answers the upgrade with 501; recreate it to use sessions.
          */
         post: operations["connect-sandbox-run"];
         delete?: never;
@@ -1978,7 +1979,7 @@ export interface components {
              */
             uri: string;
             /**
-             * @description The HTTP method to use when sending the request to `uri`.
+             * @description The HTTP method to use when sending the request to `uri`. A `session` is a WebSocket upgrade, so it is `GET`.
              * @example POST
              */
             method: string;
@@ -3071,6 +3072,7 @@ export interface operations {
              *     - `sandbox_group_limit_reached`: The workspace has no default sandbox group and has reached its sandbox group limit.
              *     - `invalid_sandbox_plan`: The plan is not supported. The error message lists accepted plans.
              *     - `invalid_timeout_seconds`: A nonzero `timeoutSeconds` is outside the range of 60 to the workspace's maximum, which defaults to 2592000 (30 days).
+             *     - `invalid_idle_timeout_seconds`: A nonzero `idleTimeoutSeconds` is outside the range of 60 to 86400 (24 hours).
              */
             400: {
                 headers: {
@@ -4461,8 +4463,8 @@ export interface operations {
             path: {
                 /** @description The ID of the sandbox. */
                 sandboxId: components["parameters"]["sandboxId"];
-                /** @description The command run operation to authorize. Use `sync` for a buffered response or `stream` for server-sent events. */
-                operation: "sync" | "stream";
+                /** @description The command run operation to authorize. Use `sync` for a buffered response, `stream` for server-sent events, or `session` for a WebSocket that also carries the command's stdin. */
+                operation: "sync" | "stream" | "session";
             };
             cookie?: never;
         };

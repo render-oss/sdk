@@ -78,6 +78,7 @@ const (
 	CreateProjectEvent                 AuditLogEvent = "CreateProjectEvent"
 	CreateRedisEvent                   AuditLogEvent = "CreateRedisEvent"
 	CreateSSOConnectionEvent           AuditLogEvent = "CreateSSOConnectionEvent"
+	CreateSandboxCredentialEvent       AuditLogEvent = "CreateSandboxCredentialEvent"
 	CreateSavedSearchEvent             AuditLogEvent = "CreateSavedSearchEvent"
 	CreateServerDiskEvent              AuditLogEvent = "CreateServerDiskEvent"
 	CreateServerEvent                  AuditLogEvent = "CreateServerEvent"
@@ -95,6 +96,7 @@ const (
 	DeleteProjectEvent                 AuditLogEvent = "DeleteProjectEvent"
 	DeleteRedisEvent                   AuditLogEvent = "DeleteRedisEvent"
 	DeleteSSOConnectionEvent           AuditLogEvent = "DeleteSSOConnectionEvent"
+	DeleteSandboxCredentialEvent       AuditLogEvent = "DeleteSandboxCredentialEvent"
 	DeleteSavedSearchEvent             AuditLogEvent = "DeleteSavedSearchEvent"
 	DeleteServerDiskEvent              AuditLogEvent = "DeleteServerDiskEvent"
 	DeleteServerEvent                  AuditLogEvent = "DeleteServerEvent"
@@ -118,6 +120,7 @@ const (
 	RemoveOrgMemberEvent               AuditLogEvent = "RemoveOrgMemberEvent"
 	RemoveUserFromTeamEvent            AuditLogEvent = "RemoveUserFromTeamEvent"
 	RestoreDiskSnapshotEvent           AuditLogEvent = "RestoreDiskSnapshotEvent"
+	RestoreSandboxCredentialEvent      AuditLogEvent = "RestoreSandboxCredentialEvent"
 	ResumePostgresEvent                AuditLogEvent = "ResumePostgresEvent"
 	ResumeServiceEvent                 AuditLogEvent = "ResumeServiceEvent"
 	RevokeOAuthAccessEvent             AuditLogEvent = "RevokeOAuthAccessEvent"
@@ -133,6 +136,7 @@ const (
 	UpdateOrgPaymentMethodEvent        AuditLogEvent = "UpdateOrgPaymentMethodEvent"
 	UpdateOtelIntegrationEvent         AuditLogEvent = "UpdateOtelIntegrationEvent"
 	UpdateSSOConnectionEvent           AuditLogEvent = "UpdateSSOConnectionEvent"
+	UpdateSandboxCredentialEvent       AuditLogEvent = "UpdateSandboxCredentialEvent"
 	UpdateServiceBuildSourceEvent      AuditLogEvent = "UpdateServiceBuildSourceEvent"
 	UpdateServiceNameEvent             AuditLogEvent = "UpdateServiceNameEvent"
 	UpdateWebhookEvent                 AuditLogEvent = "UpdateWebhookEvent"
@@ -195,6 +199,8 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case CreateSSOConnectionEvent:
 		return true
+	case CreateSandboxCredentialEvent:
+		return true
 	case CreateSavedSearchEvent:
 		return true
 	case CreateServerDiskEvent:
@@ -228,6 +234,8 @@ func (e AuditLogEvent) Valid() bool {
 	case DeleteRedisEvent:
 		return true
 	case DeleteSSOConnectionEvent:
+		return true
+	case DeleteSandboxCredentialEvent:
 		return true
 	case DeleteSavedSearchEvent:
 		return true
@@ -275,6 +283,8 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case RestoreDiskSnapshotEvent:
 		return true
+	case RestoreSandboxCredentialEvent:
+		return true
 	case ResumePostgresEvent:
 		return true
 	case ResumeServiceEvent:
@@ -304,6 +314,8 @@ func (e AuditLogEvent) Valid() bool {
 	case UpdateOtelIntegrationEvent:
 		return true
 	case UpdateSSOConnectionEvent:
+		return true
+	case UpdateSandboxCredentialEvent:
 		return true
 	case UpdateServiceBuildSourceEvent:
 		return true
@@ -5413,6 +5425,12 @@ type ListSandboxExecutionsParams struct {
 
 // RetrieveSandboxExecutionParams defines parameters for RetrieveSandboxExecution.
 type RetrieveSandboxExecutionParams struct {
+	// OwnerId The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID.
+	OwnerId *externalRef16.OwnerId `form:"ownerId,omitempty" json:"ownerId,omitempty"`
+}
+
+// StopSandboxExecutionParams defines parameters for StopSandboxExecution.
+type StopSandboxExecutionParams struct {
 	// OwnerId The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID.
 	OwnerId *externalRef16.OwnerId `form:"ownerId,omitempty" json:"ownerId,omitempty"`
 }

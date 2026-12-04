@@ -20,7 +20,8 @@ class SandboxConnectResponse:
             token (str): A short-lived bearer token that authorizes only the requested operation on this sandbox.
             uri (str): The URL to send the authorized command run or file transfer request to. Example: https://sbx-
                 abc123.oregon.sandbox.onrender.com/runs/stream.
-            method (str): The HTTP method to use when sending the request to `uri`. Example: POST.
+            method (str): The HTTP method to use when sending the request to `uri`. A `session` is a WebSocket upgrade, so
+                it is `GET`. Example: POST.
             expires_at (datetime.datetime): The timestamp when the token expires, in ISO 8601 format. Start the authorized
                 operation before this time. Example: 2026-07-10T12:00:00Z.
     """
