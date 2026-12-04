@@ -27,6 +27,7 @@ DESTINATION_FILES_EXCLUDE = [
   ".github/workflows/pr-test-instructions.yml",
   ".github/workflows/generated-client-staleness.yml",
   ".github/workflows/tag-release.yml",
+  ".github/workflows/internal-examples-lockfiles.yml",
 ]
 
 DEFAULT_COMITTER = "Render Engineering <dev-public@render.com>"
