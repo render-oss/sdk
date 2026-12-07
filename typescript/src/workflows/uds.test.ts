@@ -22,7 +22,7 @@ interface UDSClientRequestable {
  * Each entry either emits an error or returns an HTTP response.
  */
 function mockHttpRequestSequence(
-  responses: Array<{ error?: Error; statusCode?: number; body?: string }>,
+  responses: Array<{ error?: Error; statusCode?: number; body?: string; hang?: boolean }>,
 ) {
   let callIndex = 0;
   vi.mocked(http.request).mockImplementation(((
@@ -36,7 +36,13 @@ function mockHttpRequestSequence(
       on: vi.fn((event: string, handler: any) => {
         if (event === "error") errorHandler = handler;
       }),
+      // Only a hanging response lets the idle timeout fire.
+      setTimeout: vi.fn((ms: number, onTimeout: () => void) => {
+        if (response.hang) setTimeout(onTimeout, ms);
+      }),
+      destroy: vi.fn((err: Error) => errorHandler?.(err)),
       end: vi.fn(() => {
+        if (response.hang) return;
         setImmediate(() => {
           if (response.error) {
             errorHandler?.(response.error);
@@ -97,6 +103,7 @@ describe("UDSClient", () => {
         capturedOptions = options;
         const req = {
           on: vi.fn(),
+          setTimeout: vi.fn(),
           end: vi.fn((arg?: string) => {
             capturedEndArg = arg;
           }),
@@ -131,6 +138,7 @@ describe("UDSClient", () => {
         capturedOptions = options;
         const req = {
           on: vi.fn(),
+          setTimeout: vi.fn(),
           end: vi.fn(),
         } as unknown as http.ClientRequest;
         setImmediate(() => {
@@ -162,6 +170,7 @@ describe("UDSClient", () => {
     ) => {
       const req = {
         on: vi.fn(),
+        setTimeout: vi.fn(),
         end: vi.fn((arg?: string) => {
           if (arg !== undefined) capturedBodies.push(arg);
         }),
@@ -315,5 +324,64 @@ describe("UDSClient", () => {
       await assertion;
       expect(http.request).toHaveBeenCalledTimes(25);
     });
+
+    it.each([
+      ["stepSleep", (c: UDSClient) => c.stepSleep({ step_key: { seq: 0 }, duration_ms: 1000 })],
+    ])("%s gives up after the same retry limit on 503s", async (_name, call) => {
+      mockHttpRequestSequence([{ statusCode: 503, body: "paused" }]);
+
+      const promise = call(new UDSClient("/tmp/test.sock"));
+      const assertion = expect(promise).rejects.toThrow("HTTP 503: paused");
+      await vi.runAllTimersAsync();
+
+      await assertion;
+      expect(http.request).toHaveBeenCalledTimes(25);
+    });
+
+    // Every call renderd answers without holding gets the default timeout.
+    // The client never reads the step bodies, so empty ones are enough.
+    const quickCalls: Array<[string, string, (c: UDSClient) => Promise<unknown>]> = [
+      ["getInput", "/input", (c) => c.getInput()],
+      ["sendCallback", "/callback", (c) => c.sendCallback("result")],
+      ["runSubtask", "/run-subtask", (c) => c.runSubtask("t", [])],
+      ["runFlowSubtask", "/run-subtask", (c) => c.runFlowSubtask("t", [], { seq: 0 })],
+      ["wait", "/wait", (c) => c.wait({ targets: [] })],
+      ["stepSleep", "/step-sleep", (c) => c.stepSleep({ step_key: { seq: 0 }, duration_ms: 1000 })],
+      ["getSubtaskResult", "/get-subtask-result", (c) => c.getSubtaskResult("trn-1")],
+      ["stepStart", "/step-inline/start", (c) => c.stepStart({} as never)],
+      ["stepAttempt", "/step-inline/attempt", (c) => c.stepAttempt({} as never)],
+      ["stepComplete", "/step-inline/complete", (c) => c.stepComplete({} as never)],
+      ["registerTasks", "/register-tasks", (c) => c.registerTasks([])],
+    ];
+
+    it.each(quickCalls)(
+      "%s times out a hung request after 60s and retries",
+      async (_n, _p, call) => {
+        mockHttpRequestSequence([{ hang: true }, { body: '{"task_run_id":"trn-1"}' }]);
+
+        const promise = call(new UDSClient("/tmp/test.sock"));
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(http.request).toHaveBeenCalledTimes(1);
+        await vi.runAllTimersAsync();
+
+        await promise;
+        expect(http.request).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(quickCalls)(
+      "%s gives up after the retry limit when every request hangs",
+      async (_n, path, call) => {
+        mockHttpRequestSequence([{ hang: true }]);
+
+        const promise = call(new UDSClient("/tmp/test.sock"));
+        const assertion = expect(promise).rejects.toThrow(`Request to ${path}`);
+        await vi.runAllTimersAsync();
+
+        await assertion;
+        await expect(promise).rejects.toThrow("timed out after 60000ms");
+        expect(http.request).toHaveBeenCalledTimes(25);
+      },
+    );
   });
 });

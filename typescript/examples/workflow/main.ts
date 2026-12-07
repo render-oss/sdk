@@ -57,6 +57,24 @@ flow({ name: "fulfillOrder" }, async (ctx, order: Order) => {
   };
 });
 
+function sendEmail(email: string, subject: string) {
+  console.log(`Emailing ${email}: ${subject}`);
+}
+
+flow({ name: "remindToFinishSignup" }, async (ctx, email: string) => {
+  await ctx.step("sendWelcome", sendEmail, [email, "Welcome!"]);
+
+  // Durable sleep: the flow can stop here and wake a day later in a new
+  // attempt. That attempt reruns the flow from the top, and sendWelcome
+  // returns its recorded result instead of emailing again.
+  await ctx.sleep("1d");
+  await ctx.step("sendReminder", sendEmail, [email, "Finish setting up your account"]);
+
+  // A number is a duration in milliseconds.
+  await ctx.sleep(6 * 24 * 60 * 60 * 1000);
+  await ctx.step("sendLastReminder", sendEmail, [email, "Your account setup expires soon"]);
+});
+
 function square(a: number) {
   console.log(`running square for ${a}`);
   return a * a;

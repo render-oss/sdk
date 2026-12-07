@@ -10,31 +10,55 @@ import { TaskRegistry } from "../registry.js";
 import { task } from "../task.js";
 import type {
   CallbackRequest,
+  FlowContext,
   RegisterTaskOptions,
+  SleepDuration,
   StepAttemptRecord,
   StepAttemptRequest,
   StepCompleteRequest,
   StepRecord,
   StepStartRequest,
   WaitResponse,
+  WaitTargetsRequest,
+  WaitTargetsResponse,
 } from "../types.js";
 import { UDSClient } from "../uds.js";
+import { parseDuration, toDurationMs } from "./duration.js";
 import { FlowFailedError, StepError } from "./errors.js";
+
+/** Answers 200 with no body, as renderd's /step-sleep does. */
+const EMPTY_BODY = Symbol("empty body");
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 const unb64 = (value: string) => JSON.parse(Buffer.from(value, "base64").toString());
 
+/** Stands in for a Temporal.Duration, which Node doesn't ship natively yet. */
+const temporalDuration = (totalMs: number | Error, iso = "PT1H30M") => ({
+  [Symbol.toStringTag]: "Temporal.Duration",
+  total: () => {
+    if (totalMs instanceof Error) throw totalMs;
+    return totalMs;
+  },
+  toString: () => iso,
+});
+
 const RETRY_NOT_ALLOWED_RE = /retry policy is not allowed on a workflow/;
-const ONE_STEP_RE = /one step at a time/;
+const ONE_STEP_RE = /one inline step at a time/;
 const WITHIN_STEP_RE = /ctx\.step can't be called within a step: step "nested"/;
 const NAME_FIRST_RE = /takes the step's name first/;
 const EMPTY_NAME_RE = /needs a non-empty step name/;
 const NESTED_WORKFLOW_RE = /can't run another workflow/;
 const USE_STEP_RE = /use ctx\.step to run a function/;
 const USE_INVOKE_RE = /is a registered task; use ctx\.invoke to run it/;
-const INVOKE_UNSUPPORTED_RE = /ctx\.invoke\(invoice\): .* isn't supported yet/;
-const SLEEP_UNSUPPORTED_RE = /ctx\.sleep: .* isn't supported yet/;
+const SLEEP_LIMIT_RE = /at most 30 days/;
+const SLEEP_MINIMUM_RE = /at least 5 seconds/;
+const INVALID_DURATION_RE = /Invalid duration/;
+const WHOLE_MS_RE = /whole, non-negative number of milliseconds/;
+const CALENDAR_UNITS_RE = /Invalid duration P1M: .* not weeks, months or years/;
+const NEGATIVE_RE = /Invalid duration -PT1S: it can't be negative/;
+const DURATION_KINDS_RE = /a number of milliseconds, or a Temporal\.Duration/;
 const HTTP_422_RE = /HTTP 422/;
+const HTTP_409_RE = /Workflow step was rejected: HTTP 409/;
 const CIRCULAR_ENCODING_RE = /circular|cyclic/i;
 
 type InlineKind = "start" | "attempt" | "complete";
@@ -63,6 +87,8 @@ class FakeDurableServer {
   readonly stepAttempts: StepAttemptRecord[] = [];
   readonly callbacks: CallbackRequest[] = [];
   readonly requests: { path: string; body: any }[] = [];
+  /** Whether /wait finds open sleeps due. */
+  sleepsDue = true;
   wait: (childRunId: string) => WaitResponse = () => ({
     action: "done",
     complete: { output: b64(["child result"]) },
@@ -149,8 +175,20 @@ class FakeDurableServer {
         return;
       }
 
+      let answer: unknown;
+      try {
+        answer = this.respond(path, body);
+      } catch (error) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ message: String(error) }));
+        return;
+      }
+      if (answer === EMPTY_BODY) {
+        res.end();
+        return;
+      }
       res.setHeader("Content-Type", "application/json");
-      res.end(JSON.stringify(this.respond(path, body) ?? null));
+      res.end(JSON.stringify(answer ?? null));
     });
   }
 
@@ -195,20 +233,55 @@ class FakeDurableServer {
         });
         return { task_run_id: childRunId };
       }
-      case "/step-wait": {
-        const answer = this.wait(body.child_run_id);
-        const row = this.steps.get(body.seq);
-        if (answer.action === "done" && row && !row.completed_at) {
-          row.completed_at = now;
-          row.workflow_attempt = this.attempt;
-          if (answer.complete) row.output = answer.complete.output;
-          if (answer.error) row.error = { name: "TaskError", message: answer.error.details };
-        }
-        return answer;
+      case "/step-sleep": {
+        this.record({ ...this.base(body, now), type: "sleep", input: b64(body.duration_ms) });
+        return EMPTY_BODY;
       }
+      case "/wait":
+        return this.waitOn(body, now);
       default:
         return undefined;
     }
+  }
+
+  /**
+   * Like the server: an awaited step that's already complete answers with its
+   * recorded outcome, an open invoked step completes when its task finishes
+   * (`wait`), and an open sleep completes once `sleepsDue` is set. Any other
+   * open step is a 400.
+   */
+  private waitOn(body: WaitTargetsRequest, now: string): WaitTargetsResponse {
+    const results = body.targets.map(({ step_key }) => {
+      const row = this.steps.get(step_key.seq);
+      if (!row) {
+        throw new Error(`wait on step ${step_key.seq}, which isn't recorded`);
+      }
+      if (!row.completed_at && row.type === "sleep") {
+        if (this.sleepsDue) {
+          row.completed_at = now;
+          row.workflow_attempt = this.attempt;
+        }
+      } else if (!row.completed_at) {
+        if (row.type !== "invoked") {
+          throw new Error(`open ${row.type} step ${step_key.seq} can't be waited on`);
+        }
+        const answer = this.wait(row.child_run_id ?? "");
+        if (answer.action === "done") {
+          const { complete, error } = answer;
+          row.completed_at = now;
+          row.workflow_attempt = this.attempt;
+          if (complete) row.output = complete.output;
+          if (error) row.error = { name: "TaskError", message: error.details };
+        }
+      }
+      return row.completed_at
+        ? { step_key, resolved: true, result: { output: row.output, error: row.error } }
+        : { step_key, resolved: false };
+    });
+    return {
+      action: results.some((r) => r.resolved) ? "proceed" : "suspending",
+      results,
+    };
   }
 
   private base(body: any, now: string) {
@@ -324,6 +397,12 @@ describe("workflow", () => {
     vi.restoreAllMocks();
     await server?.stop();
   });
+
+  /** The step keys each /wait was blocked on. */
+  const waits = () =>
+    server.requests
+      .filter((r) => r.path === "/wait")
+      .map((r) => r.body.targets.map((t: { step_key: unknown }) => t.step_key));
 
   async function serve(name: string, args: unknown[] = []): Promise<FakeDurableServer> {
     server = new FakeDurableServer(name, args);
@@ -1002,6 +1081,56 @@ describe("workflow", () => {
       expect(server.inline("complete")).toEqual([]);
     });
 
+    it.each([
+      ["a sleep under 5 seconds", (ctx: FlowContext) => ctx.sleep("4s")],
+      ["a sleep over 30 days", (ctx: FlowContext) => ctx.sleep("31d")],
+      ["a step without a name", (ctx: FlowContext) => (ctx.step as any)(() => 1)],
+      ["a step with an empty name", (ctx: FlowContext) => ctx.step("", () => 1)],
+    ])("fails the run on %s from inside a step, even if the step catches it", async (_, call) => {
+      flow({ name: "wf" }, (ctx) =>
+        ctx.step("nested", () => {
+          try {
+            call(ctx);
+          } catch {
+            // Swallowed by the step, but the run still fails.
+          }
+          return "done";
+        }),
+      );
+      await serve("wf");
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(WITHIN_STEP_RE);
+      expect(server.inline("complete")).toEqual([]);
+    });
+
+    it.each([
+      ["a sleep under 5 seconds", (ctx: FlowContext) => ctx.sleep("4s")],
+      ["a step without a name", (ctx: FlowContext) => (ctx.step as any)(() => 1)],
+    ])("doesn't throw on %s after the attempt stopped", async (_, call) => {
+      let resume = () => {};
+      const resumed = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      let late: unknown = "not called";
+      flow({ name: "wf" }, async (ctx) => {
+        // `resumed` lets the flow run on after the wait on the sleep suspends the attempt.
+        await Promise.race([ctx.sleep("2d"), resumed]);
+        try {
+          call(ctx);
+          late = "no error";
+        } catch (error) {
+          late = error;
+        }
+      });
+      await serve("wf");
+      server.sleepsDue = false;
+      expect(await server.execute()).toEqual({ outcome: "stopped" });
+      resume();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(late).toBe("no error");
+      expect(server.callbacks).toHaveLength(0);
+    });
+
     it("doesn't retry a step whose delayed ctx call stopped the run", async () => {
       const outer = vi.fn();
       let release = () => {};
@@ -1171,31 +1300,406 @@ describe("workflow", () => {
   });
 
   describe("ctx.invoke", () => {
-    it("fails the run as not supported yet", async () => {
-      const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
-      flow({ name: "wf" }, (ctx) => ctx.invoke(invoice, ["o-1"]));
-      await serve("wf");
-      await server.execute();
-      expect(server.lastCallback().error?.details).toMatch(INVOKE_UNSUPPORTED_RE);
-      expect(server.paths()).toEqual(["/input", "/callback"]);
+    const subtasks = () =>
+      server.requests
+        .filter((r) => r.path === "/run-subtask")
+        .map((r) => [
+          r.body.step_key,
+          r.body.task_name,
+          unb64(r.body.input),
+          r.body.idempotency_key,
+        ]);
+    describe("starting", () => {
+      it("starts the task, waits for its result and memoizes it on replay", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, (ctx) => ctx.invoke(invoice, ["o-1"]));
+        await serve("wf");
+
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("child result");
+        expect(subtasks()).toEqual([[{ seq: 0 }, "invoice", ["o-1"], undefined]]);
+        expect(waits()).toEqual([[{ seq: 0 }]]);
+
+        server.requests.length = 0;
+        await server.execute();
+        expect(server.output()).toBe("child result");
+        expect(server.paths()).toEqual(["/input", "/callback"]);
+      });
     });
 
-    it("rejects a workflow passed to ctx.invoke", async () => {
-      const inner = flow({ name: "inner" }, () => 1);
-      flow({ name: "wf" }, (ctx) => (ctx as any).invoke(inner));
-      await serve("wf");
-      await server.execute();
-      expect(server.lastCallback().error?.details).toMatch(NESTED_WORKFLOW_RE);
+    describe("waiting", () => {
+      it("waits only once the workflow awaits the result", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, async (ctx) => {
+          const pending = ctx.invoke(invoice, ["o-1"]);
+          await ctx.step("between", () => 1);
+          return pending;
+        });
+        await serve("wf");
+
+        await server.execute();
+        expect(server.output()).toBe("child result");
+        // The task and the inline step start in either order; the wait comes after both.
+        const [input, ...rest] = server.paths();
+        expect(input).toBe("/input");
+        expect(rest.slice(0, 3).sort()).toEqual([
+          "/run-subtask",
+          "/step-inline/complete",
+          "/step-inline/start",
+        ]);
+        expect(rest.slice(3)).toEqual(["/wait", "/callback"]);
+      });
+
+      it("keeps a task running across a suspended sleep and waits on it after the replay", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, async (ctx) => {
+          const pending = ctx.invoke(invoice, ["o-1"]);
+          await ctx.sleep("1m");
+          return pending;
+        });
+        await serve("wf");
+        server.sleepsDue = false;
+
+        expect(await server.execute()).toEqual({ outcome: "stopped" });
+        const [input, ...rest] = server.paths();
+        expect(input).toBe("/input");
+        expect(rest.slice(0, 2).sort()).toEqual(["/run-subtask", "/step-sleep"]);
+        expect(rest.slice(2)).toEqual(["/wait"]);
+        expect(waits()).toEqual([[{ seq: 1 }]]);
+
+        server.sleepsDue = true;
+        server.requests.length = 0;
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("child result");
+        expect(server.paths()).toEqual(["/input", "/step-sleep", "/wait", "/wait", "/callback"]);
+        expect(waits()).toEqual([[{ seq: 1 }], [{ seq: 0 }]]);
+      });
+    });
+
+    describe("replay", () => {
+      it("suspends while the task runs and reattaches to it on replay", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, async (ctx) => {
+          const first = await ctx.invoke(invoice, ["a"]);
+          const second = await ctx.invoke(invoice, ["b"]);
+          return [first, second];
+        });
+        await serve("wf");
+        server.wait = () => ({ action: "suspending" });
+
+        expect(await server.execute()).toEqual({ outcome: "stopped" });
+        expect(server.callbacks).toEqual([]);
+        expect(server.paths()).toEqual(["/input", "/run-subtask", "/wait"]);
+
+        server.requests.length = 0;
+        server.wait = (childRunId) => ({
+          action: "done",
+          complete: { output: b64([childRunId]) },
+        });
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toEqual(["child-0", "child-1"]);
+        // The first task was already started, so the replay only waits on it.
+        expect(server.paths()).toEqual(["/input", "/wait", "/run-subtask", "/wait", "/callback"]);
+      });
+
+      it("starts only the missing step when a replay finds a gap in history", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, (ctx) =>
+          Promise.all(["a", "b", "c"].map((id) => ctx.invoke(invoice, [id]))),
+        );
+        await serve("wf");
+        // Seq 0 and 2 started before a crash; seq 1's start never landed.
+        server.attempt = 1;
+        for (const [seq, id] of [
+          [0, "a"],
+          [2, "c"],
+        ] as const) {
+          server.steps.set(seq, {
+            step_key: { seq },
+            type: "invoked",
+            task_name: "invoice",
+            workflow_attempt: 0,
+            input: b64([id]),
+            child_run_id: `child-${seq}`,
+            started_at: new Date().toISOString(),
+          });
+        }
+
+        await server.execute();
+        expect(server.output()).toEqual(["child result", "child result", "child result"]);
+        expect(subtasks()).toEqual([[{ seq: 1 }, "invoice", ["b"], undefined]]);
+        expect(waits()).toEqual([[{ seq: 0 }, { seq: 1 }, { seq: 2 }]]);
+      });
+
+      it("rejects with a StepError the workflow can catch when the task fails", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, async (ctx) => {
+          try {
+            return await ctx.invoke(invoice, ["o-1"]);
+          } catch (error) {
+            return error instanceof StepError ? `caught: ${error.message}` : "wrong error";
+          }
+        });
+        await serve("wf");
+        server.wait = () => ({ action: "done", error: { details: "card declined" } });
+
+        await server.execute();
+        expect(server.output()).toBe("caught: card declined");
+
+        // A replay rethrows the recorded failure without waiting again.
+        server.requests.length = 0;
+        await server.execute();
+        expect(server.output()).toBe("caught: card declined");
+        expect(server.paths()).toEqual(["/input", "/callback"]);
+      });
+    });
+
+    describe("call checks", () => {
+      it("fails the run when a replay invokes with different arguments", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        let id = "a";
+        flow({ name: "wf" }, (ctx) => ctx.invoke(invoice, [id]));
+        await serve("wf");
+        await server.execute();
+
+        id = "b";
+        await server.execute();
+        const determinism = server.lastCallback().error?.determinism;
+        expect(determinism?.kind).toBe("input_hash");
+        expect(determinism?.expected).toBe('invoked invoice("a")');
+        expect(determinism?.actual).toBe('invoked invoice("b")');
+      });
+
+      it("fails the run when a step's function invokes a task", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, (ctx) => ctx.step("nested", () => ctx.invoke(invoice, ["o-1"])));
+        await serve("wf");
+        await server.execute();
+        expect(server.lastCallback().error?.details).toMatch(WITHIN_STEP_RE);
+        expect(server.paths()).not.toContain("/run-subtask");
+      });
+
+      it("fails the run when the task's arguments can't be encoded", async () => {
+        const invoice = task({ name: "invoice" }, (_ctx, _id: unknown) => 1);
+        const circular: any = {};
+        circular.self = circular;
+        flow({ name: "wf" }, (ctx) => ctx.invoke(invoice, [circular]));
+        await serve("wf");
+        await server.execute();
+        expect(server.lastCallback().error?.details).toMatch(CIRCULAR_ENCODING_RE);
+        expect(server.paths()).not.toContain("/run-subtask");
+      });
+
+      it("rejects a workflow passed to ctx.invoke", async () => {
+        const inner = flow({ name: "inner" }, () => 1);
+        flow({ name: "wf" }, (ctx) => (ctx as any).invoke(inner));
+        await serve("wf");
+        await server.execute();
+        expect(server.lastCallback().error?.details).toMatch(NESTED_WORKFLOW_RE);
+      });
     });
   });
 
   describe("ctx.sleep", () => {
-    it("fails the run as not supported yet", async () => {
-      flow({ name: "wf" }, (ctx) => (ctx as any).sleep(1000));
+    function recorded(input: string): void {
+      server.attempt = 1;
+      server.steps.set(0, {
+        step_key: { seq: 0 },
+        type: "sleep",
+        task_name: "",
+        workflow_attempt: 0,
+        input,
+        started_at: new Date().toISOString(),
+        completed_at: new Date().toISOString(),
+      });
+    }
+
+    it("continues when the sleep is over", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep("90m");
+        return "awake";
+      });
       await serve("wf");
       await server.execute();
-      expect(server.lastCallback().error?.details).toMatch(SLEEP_UNSUPPORTED_RE);
+      expect(server.requests.find((r) => r.path === "/step-sleep")?.body).toEqual({
+        step_key: { seq: 0 },
+        duration_ms: 5_400_000,
+      });
+      expect(server.output()).toBe("awake");
+    });
+
+    it("stops without a callback when suspending, and skips the sleep after waking", async () => {
+      const prep = vi.fn();
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.step("prep", prep);
+        await ctx.sleep("2d");
+        return "awake";
+      });
+      await serve("wf");
+      server.sleepsDue = false;
+      expect(await server.execute()).toEqual({ outcome: "stopped" });
+      expect(server.callbacks).toHaveLength(0);
+
+      // Wake: the recorded sleep's wake time has passed.
+      const sleepRow = server.steps.get(1);
+      if (sleepRow) sleepRow.completed_at = new Date().toISOString();
+      server.requests.length = 0;
+      await server.execute();
       expect(server.paths()).toEqual(["/input", "/callback"]);
+      expect(prep).toHaveBeenCalledTimes(1);
+      expect(server.output()).toBe("awake");
+    });
+
+    describe("an open sleep", () => {
+      it("doesn't stop the flow on a sleep it never awaits", async () => {
+        flow({ name: "wf" }, async (ctx) => {
+          ctx.sleep("1h");
+          return ctx.step("after", () => "done");
+        });
+        await serve("wf");
+
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("done");
+        expect(waits()).toEqual([]);
+      });
+
+      it("waits on an awaited sleep by its step key, and wakes through /wait", async () => {
+        flow({ name: "wf" }, async (ctx) => {
+          await ctx.step("prep", () => 1);
+          await ctx.sleep("1h");
+          return "awake";
+        });
+        await serve("wf");
+        server.sleepsDue = false;
+
+        expect(await server.execute()).toEqual({ outcome: "stopped" });
+        expect(server.callbacks).toEqual([]);
+        expect(waits()).toEqual([[{ seq: 1 }]]);
+
+        server.sleepsDue = true;
+        server.requests.length = 0;
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("awake");
+        expect(server.paths()).toEqual(["/input", "/step-sleep", "/wait", "/callback"]);
+      });
+    });
+
+    it("posts an open sleep again on replay", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep("1m");
+        return "awake";
+      });
+      await serve("wf");
+      server.sleepsDue = false;
+      await server.execute();
+
+      server.sleepsDue = true;
+      server.requests.length = 0;
+      await server.execute();
+      expect(server.paths()).toEqual(["/input", "/step-sleep", "/wait", "/callback"]);
+      expect(server.output()).toBe("awake");
+    });
+
+    it("fails the run when a replayed sleep's duration changed", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.sleep("20s"));
+      await serve("wf");
+      recorded(b64(10_000));
+      await server.execute();
+      expect(server.lastCallback().error?.determinism).toMatchObject({
+        kind: "input_hash",
+        expected: "sleep(10000ms)",
+        actual: "sleep(20000ms)",
+      });
+    });
+
+    it.each([
+      ["a number of milliseconds", 5_400_000],
+      ["a Temporal.Duration", temporalDuration(5_400_000)],
+    ])("takes %s", async (_name, duration) => {
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep(duration);
+        return "awake";
+      });
+      await serve("wf");
+      await server.execute();
+      expect(server.requests.find((r) => r.path === "/step-sleep")?.body).toEqual({
+        step_key: { seq: 0 },
+        duration_ms: 5_400_000,
+      });
+      expect(server.output()).toBe("awake");
+    });
+
+    it("replays a sleep written in another form with the same duration", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep(temporalDuration(10_000, "PT10S"));
+        return "awake";
+      });
+      await serve("wf");
+      recorded(b64(10_000));
+      await server.execute();
+      expect(server.output()).toBe("awake");
+    });
+
+    it.each([
+      ["31d", "31d" as SleepDuration],
+      ["a number", 31 * 86_400_000],
+      ["a Temporal.Duration", temporalDuration(31 * 86_400_000, "P31D")],
+    ])("rejects a sleep over 30 days as %s", async (_name, duration) => {
+      flow({ name: "wf" }, (ctx) => ctx.sleep(duration));
+      await serve("wf");
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(SLEEP_LIMIT_RE);
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it.each([
+      ["4s", "4s" as SleepDuration],
+      ["a number", 4999],
+      ["a Temporal.Duration", temporalDuration(4999, "PT4.999S")],
+    ])("rejects a sleep under 5 seconds as %s", async (_name, duration) => {
+      flow({ name: "wf" }, (ctx) => ctx.sleep(duration));
+      await serve("wf");
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(SLEEP_MINIMUM_RE);
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("takes a sleep of exactly 5 seconds", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep("5s");
+        return "awake";
+      });
+      await serve("wf");
+      await server.execute();
+      expect(server.requests.find((r) => r.path === "/step-sleep")?.body.duration_ms).toBe(5000);
+    });
+
+    it("reports a system error once renderd's 503s use up the retries", async () => {
+      // Exercise all transport attempts, shortening only their backoff.
+      const setTimeout = globalThis.setTimeout;
+      vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, _ms, ...args) =>
+        setTimeout(callback, 0, ...args),
+      );
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.sleep("1m");
+        return "awake";
+      });
+      await serve("wf");
+      server.inject.set("/step-sleep", {
+        status: 503,
+        body: { message: "workflow execution is paused" },
+        remaining: 25,
+      });
+
+      const { error } = await server.execute();
+      expect(error).toBeInstanceOf(UnreportedError);
+      expect(server.paths().filter((p) => p === "/step-sleep")).toHaveLength(25);
+      expect(server.callbacks).toHaveLength(1);
+      expect(server.lastCallback().error).toMatchObject({
+        reason: "system_error",
+        details: expect.stringContaining("workflow execution is paused"),
+      });
     });
   });
 
@@ -1321,16 +1825,32 @@ describe("workflow", () => {
       });
     });
 
-    it("stops without a callback when the run was cancelled", async () => {
+    it.each([
+      ["run_cancelled", { code: "run_cancelled", message: "cancelled" }],
+      ["no code", { message: "parent run canceled" }],
+    ])("stops without a callback on a 409 with %s", async (_name, body) => {
       flow({ name: "wf" }, (ctx) => ctx.step("step", () => 1));
       await serve("wf");
-      server.inject.set("/step-inline/start", {
-        status: 409,
-        body: { code: "run_cancelled", message: "cancelled" },
-      });
+      server.inject.set("/step-inline/start", { status: 409, body });
       expect(await server.execute()).toEqual({ outcome: "stopped" });
       expect(server.callbacks).toHaveLength(0);
     });
+
+    it.each(["missing_start", "attempt_conflict", "a_code_this_sdk_does_not_know"])(
+      "fails the run on a 409 with code %s",
+      async (code) => {
+        flow({ name: "wf" }, (ctx) => ctx.step("step", () => 1));
+        await serve("wf");
+        server.inject.set("/step-inline/complete", {
+          status: 409,
+          body: { code, message: "conflict" },
+        });
+        await server.execute();
+        const error = server.lastCallback().error;
+        expect(error?.details).toMatch(HTTP_409_RE);
+        expect(error?.details).toContain(code);
+      },
+    );
 
     describe("when the socket can't be reached", () => {
       beforeEach(() => {
@@ -1363,6 +1883,53 @@ describe("workflow", () => {
         expect(console.warn).toHaveBeenCalled();
       });
     });
+  });
+});
+
+describe("parseDuration", () => {
+  it.each([
+    ["500ms", 500],
+    ["30s", 30_000],
+    ["5m", 300_000],
+    ["90m", 5_400_000],
+    ["2d", 172_800_000],
+    ["0s", 0],
+  ])("parses %s", (input, ms) => {
+    expect(parseDuration(input)).toBe(ms);
+  });
+
+  it.each(["", "5", "1.5h", "2 d", "1w", "-1s", "s", "1h30m"])("rejects %j", (input) => {
+    expect(() => parseDuration(input)).toThrow(INVALID_DURATION_RE);
+  });
+});
+
+describe("toDurationMs", () => {
+  it("takes a string, a number of milliseconds or a Temporal.Duration", () => {
+    expect(toDurationMs("90m")).toBe(5_400_000);
+    expect(toDurationMs(0)).toBe(0);
+    expect(toDurationMs(5_400_000)).toBe(5_400_000);
+    expect(toDurationMs(temporalDuration(5_400_000))).toBe(5_400_000);
+  });
+
+  it("rounds a Temporal.Duration's sub-millisecond part up", () => {
+    expect(toDurationMs(temporalDuration(1000.000_001, "PT1.000000001S"))).toBe(1001);
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects the number %d", (input) => {
+    expect(() => toDurationMs(input)).toThrow(WHOLE_MS_RE);
+  });
+
+  it("rejects a Temporal.Duration in weeks, months or years", () => {
+    const months = temporalDuration(new RangeError("a starting point is required"), "P1M");
+    expect(() => toDurationMs(months)).toThrow(CALENDAR_UNITS_RE);
+  });
+
+  it("rejects a negative Temporal.Duration", () => {
+    expect(() => toDurationMs(temporalDuration(-1000, "-PT1S"))).toThrow(NEGATIVE_RE);
+  });
+
+  it.each([{}, null, new Date()])("rejects %j", (input) => {
+    expect(() => toDurationMs(input as any)).toThrow(DURATION_KINDS_RE);
   });
 });
 
@@ -1403,6 +1970,18 @@ describe("FlowContext types", () => {
       await ctx.step(charge, ["o", 1]);
       // @ts-expect-error ctx.step takes a function, not a task
       await ctx.step("invoice", invoice, ["o", 1]);
+      // @ts-expect-error not a duration
+      await ctx.sleep("soon");
+      await ctx.sleep("90m");
+      // @ts-expect-error one unit only
+      await ctx.sleep("1h30m");
+      // @ts-expect-error a whole number only
+      await ctx.sleep("1.5h");
+      // @ts-expect-error no exponents
+      await ctx.sleep("1e3s");
+      await ctx.sleep(90_000);
+      // @ts-expect-error not a duration
+      await ctx.sleep({ hours: 1 });
     });
 
     // Type checks only: these are never called.

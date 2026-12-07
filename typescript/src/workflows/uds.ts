@@ -13,6 +13,7 @@ import type {
   RegisterTasksRequest,
   RunSubtaskRequest,
   RunSubtaskResponse,
+  SleepRequest,
   StepAttemptRequest,
   StepAttemptResponse,
   StepCompleteRequest,
@@ -22,8 +23,8 @@ import type {
   StepStartResponse,
   TaskErrorBody,
   TaskMetadata,
-  WaitRequest,
-  WaitResponse,
+  WaitTargetsRequest,
+  WaitTargetsResponse,
 } from "./types.js";
 
 // Total retry window is ~5 minutes (303.75 seconds)
@@ -33,12 +34,14 @@ const UDS_BACKOFF_FACTOR = 2;
 const UDS_MAX_DELAY_MS = 16_000;
 const CLIENT_ERROR_RE = /^HTTP 4\d{2}:/;
 const RETRY_ERROR_RE = /^HTTP 429:/;
-// /step-wait isn't polled: it's one request that renderd may hold open while
-// it waits on the child. These retries only cover failed requests (a dropped
-// connection, 5xx or 429). The request is safe to repeat, so it retries for
-// as long as the process lives; if the attempt suspends, renderd stops the
-// process.
-const LONG_POLL_MAX_RETRIES = Number.POSITIVE_INFINITY;
+// Every request has a timeout, so a hung socket fails and retries instead of
+// blocking the attempt forever. A timeout counts against UDS_MAX_RETRIES like
+// any other transient error.
+//
+// The default covers every call renderd answers without holding. The slowest
+// of those, /input and /get-subtask-result, can spend ~40s in renderd's
+// object-storage not-found backoff before the download itself.
+const UDS_DEFAULT_TIMEOUT_MS = 60_000;
 
 /**
  * An HTTP error status from the socket server. The message keeps the
@@ -163,13 +166,14 @@ export class UDSClient {
   }
 
   /**
-   * Wait for an invoked subtask. This is one request, not a polling loop:
-   * renderd holds it while it polls the child, then answers `done` with the
-   * result or `suspending`. After a suspend, the replay posts it again for the
-   * same child, and renderd answers right away once the child has finished.
+   * Record a sleep step. The server schedules its wake and answers right away.
    */
-  async stepWait(body: WaitRequest): Promise<WaitResponse> {
-    return this.request<WaitResponse>("/step-wait", "POST", body, LONG_POLL_MAX_RETRIES);
+  async stepSleep(body: SleepRequest): Promise<void> {
+    await this.request<void>("/step-sleep", "POST", body);
+  }
+
+  async wait(body: WaitTargetsRequest): Promise<WaitTargetsResponse> {
+    return this.request<WaitTargetsResponse>("/wait", "POST", body);
   }
 
   /**
@@ -193,20 +197,21 @@ export class UDSClient {
   }
 
   /**
-   * Make a request to the Unix socket with retry on transient errors.
+   * Make a request to the Unix socket with retry on transient errors,
+   * including timeouts.
    */
   private async request<T>(
     path: string,
     method: string,
     body?: any,
-    maxRetries = UDS_MAX_RETRIES,
+    timeoutMs: number = UDS_DEFAULT_TIMEOUT_MS,
   ): Promise<T> {
     const bodyString = body ? JSON.stringify(body) : "";
     let lastError: Error = new Error("UDS request failed");
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+    for (let attempt = 0; attempt < UDS_MAX_RETRIES; attempt++) {
       try {
-        return await this.requestOnce<T>(path, method, bodyString);
+        return await this.requestOnce<T>(path, method, bodyString, timeoutMs);
       } catch (e) {
         lastError = e instanceof Error ? e : new Error(String(e));
 
@@ -215,13 +220,13 @@ export class UDSClient {
           throw lastError;
         }
 
-        if (attempt < maxRetries - 1) {
+        if (attempt < UDS_MAX_RETRIES - 1) {
           const delay = Math.min(
             UDS_INITIAL_DELAY_MS * UDS_BACKOFF_FACTOR ** attempt,
             UDS_MAX_DELAY_MS,
           );
           console.warn(
-            `Request to Render failed (attempt ${attempt + 1}/${maxRetries}), ` +
+            `Request to Render failed (attempt ${attempt + 1}/${UDS_MAX_RETRIES}), ` +
               `retrying in ${delay}ms: ${lastError.message}`,
           );
           await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -233,9 +238,15 @@ export class UDSClient {
   }
 
   /**
-   * Make a single request to the Unix socket (no retry).
+   * Make a single request to the Unix socket (no retry). A socket idle for
+   * `timeoutMs` fails the request.
    */
-  private async requestOnce<T>(path: string, method: string, bodyString: string): Promise<T> {
+  private async requestOnce<T>(
+    path: string,
+    method: string,
+    bodyString: string,
+    timeoutMs: number,
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       const req = http.request(
         {
@@ -272,6 +283,9 @@ export class UDSClient {
       );
       req.on("error", (error) => {
         reject(error);
+      });
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error(`Request to ${path} timed out after ${timeoutMs}ms`));
       });
 
       // Write the body to the request

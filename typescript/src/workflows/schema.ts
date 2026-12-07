@@ -515,7 +515,7 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description The step can't be recorded. code says why: run_cancelled means stop without reporting a failure; missing_start means the step has no recorded start, so fail the run. */
+        /** @description The step can't be recorded. code says why: run_cancelled means stop without reporting a failure; missing_start means the step has no recorded start; attempt_conflict means the final attempt conflicts with recorded history. Fail the run for either conflict. */
         409: {
           headers: {
             [name: string]: unknown;
@@ -566,7 +566,7 @@ export interface paths {
     put?: never;
     /**
      * Sleep a workflow for a duration
-     * @description Workflows only. Records the sleep, then either holds the request until the wake time and answers proceed, or suspends the attempt and answers suspending.
+     * @description Workflows only. Records the sleep and schedules its wake, which is delivered as a signal on the sleep step's channel. Answers without waiting for the wake.
      */
     post: {
       parameters: {
@@ -586,11 +586,9 @@ export interface paths {
           headers: {
             [name: string]: unknown;
           };
-          content: {
-            "application/json": components["schemas"]["SleepResponse"];
-          };
+          content?: never;
         };
-        /** @description Malformed request, or a wake time more than 30 days out. Do not retry. */
+        /** @description Malformed request, or a duration under 5 seconds or over 30 days. Do not retry. */
         400: {
           headers: {
             [name: string]: unknown;
@@ -622,7 +620,7 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description Temporarily unavailable. Retry. */
+        /** @description Temporarily unavailable, or workflow execution is paused. Retry with bounded backoff, then end the attempt as a system error. */
         503: {
           headers: {
             [name: string]: unknown;
@@ -710,6 +708,70 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/wait": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Block a workflow on the steps it is waiting for
+     * @description Workflows only. Takes the invoked and sleep steps the workflow is blocked on. A task run's result completes its step, as does a sleep's wake time, and the answer is proceed with each completed step's result. A step that is already complete resolves at once. Otherwise suspends the attempt and answers suspending.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["WaitTargetsRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["WaitTargetsResponse"];
+          };
+        };
+        /** @description Malformed request, no targets, a step key targeted more than once, or a target whose step isn't recorded or is an open inline step. Do not retry. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Internal server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Temporarily unavailable. Retry. */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -756,7 +818,7 @@ export interface components {
       task_name: string;
       /** Format: byte */
       input?: string;
-      /** @description Deduplicates subtask creation across retries. The SDK generates this once per logical subtask call and resends the same value on every retry, so a retried submission resolves to the original subtask instead of creating a duplicate. */
+      /** @description Deduplicates subtask creation across retries. The SDK generates this once per logical subtask call and resends the same value on every retry, so a retried submission resolves to the original subtask instead of creating a duplicate. Not allowed when the caller is a flow: renderd derives the key from step_key instead. */
       idempotency_key?: string;
       /**
        * Format: date-time
@@ -810,7 +872,7 @@ export interface components {
     };
     StepRecord: {
       step_key: components["schemas"]["StepKey"];
-      /** @description inline | detached | sleep. An unknown value is a determinism error. */
+      /** @description inline | invoked | sleep. An unknown value is a determinism error. */
       type: string;
       /** @description Empty for a sleep. */
       task_name?: string;
@@ -824,7 +886,7 @@ export interface components {
       /** Format: byte */
       output?: string;
       error?: components["schemas"]["StepError"];
-      /** @description Detached steps only. */
+      /** @description Invoked steps only. */
       child_run_id?: string;
       /**
        * Format: date-time
@@ -849,6 +911,11 @@ export interface components {
       started_at?: string;
       /** Format: date-time */
       ended_at: string;
+      /**
+       * Format: date-time
+       * @description When the SDK plans to start the next attempt.
+       */
+      retry_at?: string;
     };
     StepError: {
       name: string;
@@ -883,7 +950,7 @@ export interface components {
       started_at?: string;
       /**
        * Format: date-time
-       * @description When the next attempt is due to start, after the backoff.
+       * @description When the SDK will start the next attempt.
        */
       retry_at?: string;
     };
@@ -916,7 +983,8 @@ export interface components {
       error: components["schemas"]["Payload"];
     };
     StepAttemptData: {
-      workflow_attempt: number;
+      /** @description Optional workflow attempt metadata. Must not exceed the current workflow attempt; the server records the current attempt regardless of the supplied value. */
+      workflow_attempt?: number;
     };
     /** @description An encoded value, matching the step-history proto. Serializer 1 is JSON. */
     Payload: {
@@ -942,16 +1010,9 @@ export interface components {
       step_key: components["schemas"]["StepKey"];
       /**
        * Format: int64
-       * @description The requested duration. Recorded as the step's input.
+       * @description The requested duration, from 5 seconds to 30 days. Recorded as the step's input.
        */
       duration_ms: number;
-    };
-    SleepResponse: {
-      /**
-       * @description proceed: the wake time has passed and the sleep is recorded complete; continue. suspending: the attempt is being suspended and the process will be stopped; stop and wait.
-       * @enum {string}
-       */
-      action: "proceed" | "suspending";
     };
     WaitRequest: {
       seq: number;
@@ -966,9 +1027,32 @@ export interface components {
       complete?: components["schemas"]["TaskComplete"];
       error?: components["schemas"]["TaskError"];
     };
+    WaitTargetsRequest: {
+      targets: components["schemas"]["WaitTarget"][];
+    };
+    WaitTarget: {
+      /** @description A recorded invoked or sleep step. Its task run's result or its wake time completes it. Repeating a wait with the same step key renews it instead of registering another. */
+      step_key: components["schemas"]["StepKey"];
+    };
+    WaitTargetsResponse: {
+      /**
+       * @description proceed: a signal was delivered on at least one target; continue with the delivered ones. suspending: the attempt is being suspended and the process will be stopped; stop and wait.
+       * @enum {string}
+       */
+      action: "proceed" | "suspending";
+      /** @description One result per requested target, in request order. */
+      results: components["schemas"]["WaitTargetResult"][];
+    };
+    WaitTargetResult: {
+      step_key: components["schemas"]["StepKey"];
+      /** @description Whether the step is complete. */
+      resolved: boolean;
+      /** @description The completed step's result: the delivered payload as output, or the step's first recorded outcome if it was already complete. Unset while unresolved. */
+      result?: components["schemas"]["StepResult"];
+    };
     StepConflictError: {
       /** @enum {string} */
-      code: "run_cancelled" | "missing_start";
+      code: "run_cancelled" | "missing_start" | "attempt_conflict";
       message: string;
     };
     LimitError: {

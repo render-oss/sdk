@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { RenderError } from "../../errors.js";
-import { canonicalJson, decodeArgs, decodeOutput, encodeArgs, encodeOutput } from "../encoding.js";
+import { canonicalJson, decodeArgs, encodeArgs, encodeOutput } from "../encoding.js";
 import { TaskRegistry } from "../registry.js";
 import type {
   FlowContext,
@@ -9,35 +9,29 @@ import type {
   GetInputResponse,
   Payload,
   Retry,
+  SleepDuration,
   StepAttemptRecord,
   StepKey,
   StepOptions,
   StepOutcome,
   StepRecord,
   TaskDefinition,
-  TaskErrorBody,
   WireStepError,
 } from "../types.js";
-import { SocketHttpError, type UDSClient } from "../uds.js";
-import { DeterminismError, FlowFailedError, StepError, WorkflowLimitError } from "./errors.js";
+import type { UDSClient } from "../uds.js";
+import { type Attempt, never } from "./attempt.js";
+import { describeDuration, MAX_SLEEP_MS, MIN_SLEEP_MS, toDurationMs } from "./duration.js";
+import { DeterminismError, FlowFailedError, StepError } from "./errors.js";
+import type { FlowScheduler, Planned } from "./scheduler.js";
+import type { StepStarter } from "./start.js";
+import { AwaitablePromise, settlementOf } from "./wait.js";
 
-type StepType = "inline" | "invoked";
+type StepType = "inline" | "invoked" | "sleep";
 
 const STEP_TYPES = new Set<string>(["inline", "invoked", "sleep"]);
 const DEFAULT_BACKOFF_SCALING = 1.5;
 const DESCRIPTION_LIMIT = 500;
 const JSON_SERIALIZER = 1;
-
-/** Why a workflow attempt stopped before its function settled. */
-export type FlowHalt =
-  /** Suspended while an invoked task runs. The process will be stopped. */
-  | { kind: "suspended" }
-  /** The run was cancelled. Stop without reporting anything. */
-  | { kind: "cancelled" }
-  /** The run fails, and a replay would fail the same way. */
-  | { kind: "failed"; error: DeterminismError | FlowFailedError }
-  /** The socket couldn't be reached. Report a system error if possible and exit, so the run recovers. */
-  | { kind: "unreachable"; error: Error };
 
 /** A recorded outcome: an output, or an error to rethrow. */
 interface Outcome {
@@ -63,10 +57,6 @@ function jsonPayload(data: string): Payload {
  */
 function errorPayload(error: WireStepError): Payload {
   return jsonPayload(Buffer.from(canonicalJson(error)).toString("base64"));
-}
-
-function never<T>(): Promise<T> {
-  return new Promise<T>(() => {});
 }
 
 function delay(ms: number): Promise<void> {
@@ -114,30 +104,24 @@ function inputHash(name: string, inputJson: string): string {
   return createHash("sha256").update(JSON.stringify(name)).update(inputJson).digest("hex");
 }
 
-/**
- * The {@link FlowContext} handed to a workflow. It numbers each `ctx`
- * call, matches it against the run's recorded history, and records new
- * steps through the socket.
- */
 export class DurableFlowContext implements FlowContext {
   readonly metadata: FlowRunMetadata;
-  /** Settles when the attempt stops before the workflow function settles. */
-  readonly halted: Promise<FlowHalt>;
 
-  private haltReason?: FlowHalt;
-  private resolveHalted!: (halt: FlowHalt) => void;
   private readonly steps = new Map<number, StepRecord>();
   private readonly attempts = new Map<number, StepAttemptRecord[]>();
   /** Identifies this run's step history. renderd checks it on each completion. */
   private readonly sessionId: string;
   private nextSeq = 0;
-  private inFlight = false;
+  private inlineStepRunning = false;
   /** The name of the inline step whose function is running, inside that function. */
   private readonly runningStep = new AsyncLocalStorage<string>();
 
   constructor(
     private readonly udsClient: UDSClient,
     input: GetInputResponse,
+    private readonly attempt: Attempt,
+    private readonly scheduler: FlowScheduler,
+    private readonly starter: StepStarter,
   ) {
     this.sessionId = input.task_run_id ?? "";
     this.metadata = { flowRunId: this.sessionId };
@@ -149,17 +133,13 @@ export class DurableFlowContext implements FlowContext {
       list.push(attempt);
       this.attempts.set(attempt.step_key.seq, list);
     }
-    this.halted = new Promise((resolve) => {
-      this.resolveHalted = resolve;
-    });
-  }
-
-  /** Why the attempt stopped, once it has. */
-  get halt(): FlowHalt | undefined {
-    return this.haltReason;
   }
 
   invoke(task: TaskDefinition<any[], any>, args?: unknown[]): Promise<any> {
+    const halted = this.guardStep();
+    if (halted) {
+      return halted;
+    }
     if (!isTaskDefinition(task)) {
       throw new RenderError(
         typeof task === "function"
@@ -181,14 +161,29 @@ export class DurableFlowContext implements FlowContext {
         `ctx.invoke(${task.name}, ...): pass the task's arguments as an array, such as [a, b]`,
       );
     }
-    throw new RenderError(
-      `ctx.invoke(${task.name}): invoking a registered task from a workflow isn't supported yet`,
-    );
+    const ref = this.takeSeq();
+    const name = task.name;
+    return this.addWaitableStep(ref, () => this.planInvoked(ref, name, taskArgs));
   }
 
-  // Not on FlowContext yet, so a call fails with this error, not a TypeError.
-  sleep(..._args: unknown[]): Promise<never> {
-    throw new RenderError("ctx.sleep: sleeping in a flow isn't supported yet");
+  sleep(duration: SleepDuration): Promise<void> {
+    const halted = this.guardStep();
+    if (halted) {
+      return halted;
+    }
+    const durationMs = toDurationMs(duration);
+    if (durationMs < MIN_SLEEP_MS) {
+      throw new RenderError(
+        `ctx.sleep(${describeDuration(duration)}): a workflow must sleep for at least 5 seconds`,
+      );
+    }
+    if (durationMs > MAX_SLEEP_MS) {
+      throw new RenderError(
+        `ctx.sleep(${describeDuration(duration)}): a workflow can sleep for at most 30 days`,
+      );
+    }
+    const ref = this.takeSeq();
+    return this.addWaitableStep(ref, () => this.planSleep(ref, durationMs));
   }
 
   step(
@@ -197,6 +192,10 @@ export class DurableFlowContext implements FlowContext {
     argsOrOptions?: unknown[] | StepOptions,
     options?: StepOptions,
   ): Promise<any> {
+    const halted = this.guardStep();
+    if (halted) {
+      return halted;
+    }
     if (typeof name !== "string") {
       throw new RenderError(
         `ctx.step takes the step's name first, such as ctx.step("charge", charge, [orderId])`,
@@ -220,14 +219,17 @@ export class DurableFlowContext implements FlowContext {
   }
 
   /**
-   * Take the next seq synchronously, before any await, so the numbering
-   * depends only on the order of calls, then run the step.
+   * Check that a ctx call may start a step. Throws if the run failed or the
+   * call is nested in a step or made while another step runs; returns a
+   * promise that never settles if the attempt already stopped. Runs before a
+   * call checks its own arguments, so a bad argument can't escape these.
    */
-  private nextStep<T>(body: (ref: StepKey) => Promise<T>): Promise<T> {
-    if (this.haltReason?.kind === "failed") {
-      throw this.haltReason.error;
+  private guardStep(): Promise<never> | undefined {
+    const halt = this.attempt.halt;
+    if (halt?.kind === "failed") {
+      throw halt.error;
     }
-    if (this.haltReason) {
+    if (halt) {
       return never();
     }
     // Either fails the run, even if the workflow or an enclosing step catches it.
@@ -237,111 +239,85 @@ export class DurableFlowContext implements FlowContext {
         `ctx.step can't be called within a step: step "${outerStep}" made a ctx call from its function. ` +
           "Make ctx calls from the workflow function instead.",
       );
-      this.setHalt({ kind: "failed", error });
+      this.attempt.setHalt({ kind: "failed", error });
       throw error;
     }
-    if (this.inFlight) {
+    if (this.inlineStepRunning) {
       const error = new FlowFailedError(
-        "A workflow runs one step at a time: await each ctx call before making the next. " +
-          "Promise.all over ctx calls isn't currently supported.",
+        "A workflow runs one inline step at a time: await each ctx.step call before making the next ctx call. " +
+          "Promise.all over ctx.step calls isn't currently supported.",
       );
-      this.setHalt({ kind: "failed", error });
+      this.attempt.setHalt({ kind: "failed", error });
       throw error;
     }
-
-    const seq = this.nextSeq++;
-    const ref: StepKey = { seq };
-    this.inFlight = true;
-    return body(ref).then(
-      (value) => {
-        this.inFlight = false;
-        return value;
-      },
-      (error) => {
-        this.inFlight = false;
-        return this.handleError(error);
-      },
-    );
+    return undefined;
   }
 
   /**
-   * Pass step failures through to workflow code, and stop the attempt on
-   * anything that ends it.
+   * Take the next seq synchronously, before any await, so the numbering
+   * depends only on the order of calls, then run the step.
    */
-  private handleError(error: unknown): Promise<never> {
-    if (error instanceof StepError) {
-      throw error;
+  private nextStep<T>(body: (ref: StepKey) => Promise<T>): Promise<T> {
+    const halted = this.guardStep();
+    if (halted) {
+      return halted;
     }
-    if (error instanceof DeterminismError || error instanceof FlowFailedError) {
-      return this.stop({ kind: "failed", error });
-    }
-    if (error instanceof SocketHttpError && error.status >= 400 && error.status < 500) {
-      if (error.status === 409 && error.code !== "missing_start") {
-        return this.stop({ kind: "cancelled" });
-      }
-      if (error.status !== 429) {
-        const message = `Workflow step was rejected: ${error.message}`;
-        if (error.status === 422 && error.code) {
-          const { limit, value } = JSON.parse(error.body);
-          const reason = error.code as TaskErrorBody["reason"];
-          return this.stop({
-            kind: "failed",
-            error: new WorkflowLimitError(message, reason, limit, value),
-          });
-        }
-        return this.stop({ kind: "failed", error: new FlowFailedError(message) });
-      }
-    }
-    if (error instanceof RenderError) {
-      throw error;
-    }
-    return this.stop({
-      kind: "unreachable",
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
+    const ref = this.takeSeq();
+    this.inlineStepRunning = true;
+    const result = body(ref).then(
+      (value) => {
+        this.inlineStepRunning = false;
+        return value;
+      },
+      (error) => {
+        this.inlineStepRunning = false;
+        return this.attempt.handleError(error);
+      },
+    );
+    this.scheduler.trackInFlight(result);
+    return result;
   }
 
-  private stop(halt: FlowHalt): Promise<never> {
-    this.setHalt(halt);
-    if (halt.kind === "failed") {
-      return Promise.reject(halt.error);
+  private addWaitableStep(ref: StepKey, plan: () => Planned): Promise<any> {
+    let planned: Planned;
+    try {
+      planned = plan();
+    } catch (error) {
+      return new AwaitablePromise(this.attempt.handleError(error));
     }
-    return never();
+    return this.scheduler.addWaitableStep(ref.seq, planned);
   }
 
-  private setHalt(halt: FlowHalt): void {
-    if (!this.haltReason) {
-      this.haltReason = halt;
-      this.resolveHalted(halt);
-    }
+  private takeSeq(): StepKey {
+    return { seq: this.nextSeq++ };
   }
 
-  // biome-ignore lint/correctness/noUnusedPrivateClassMembers: unused until ctx.invoke is supported
-  private async runInvoked(ref: StepKey, taskName: string, args: unknown[]): Promise<unknown> {
+  private planInvoked(ref: StepKey, taskName: string, args: unknown[]): Planned {
+    try {
+      encodeArgs(args);
+    } catch (error) {
+      throw new FlowFailedError(
+        `Arguments for task "${taskName}" can't be encoded: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     const recorded = this.match(ref, "invoked", taskName, args);
     if (recorded?.completed_at) {
-      return this.outcome(recorded);
+      return { finished: settlementOf(recorded) };
     }
 
-    // An open row means the child was dispatched: reattach instead.
-    const childRunId = recorded
-      ? recorded.child_run_id
-      : await this.udsClient.runFlowSubtask(taskName, args, ref);
-    if (!childRunId) {
-      throw new FlowFailedError(`Step ${ref.seq} has no recorded child run`);
+    if (!recorded) {
+      return { start: this.starter.invoke(ref, taskName, args) };
     }
+    // An open row means the child already started.
+    return { target: ref };
+  }
 
-    const waited = await this.udsClient.stepWait({
-      seq: ref.seq,
-      child_run_id: childRunId,
-    });
-    if (waited.action === "suspending") {
-      return this.stop({ kind: "suspended" });
+  private planSleep(ref: StepKey, durationMs: number): Planned {
+    const recorded = this.match(ref, "sleep", "", durationMs);
+    if (recorded?.completed_at) {
+      return { finished: { value: undefined } };
     }
-    if (waited.error) {
-      throw StepError.fromTaskError(waited.error);
-    }
-    return decodeOutput(waited.complete?.output);
+    return { start: this.starter.sleep(ref, durationMs) };
   }
 
   private async inlineStep(
@@ -399,18 +375,18 @@ export class DurableFlowContext implements FlowContext {
     // Once the attempt has stopped, such as from a ctx call inside the step,
     // the step runs and records nothing more, even if its function caught the error.
     while (true) {
-      if (this.haltReason) {
+      if (this.attempt.halt) {
         return never();
       }
       const startedAt = new Date().toISOString();
       let value: unknown;
       try {
         value = await this.runningStep.run(name, () => fn(...isolate(args)));
-        if (this.haltReason) {
+        if (this.attempt.halt) {
           return never();
         }
       } catch (error) {
-        if (this.haltReason) {
+        if (this.attempt.halt) {
           return never();
         }
         const wireError = StepError.serialize(error);
@@ -532,10 +508,11 @@ export class DurableFlowContext implements FlowContext {
    * through the same encoding, so it sees exactly what a replay would.
    */
   private outcome(record: Outcome, name?: string): unknown {
-    if (record.error) {
-      throw new StepError(record.error, name);
+    const settlement = settlementOf(record, name);
+    if ("error" in settlement) {
+      throw settlement.error;
     }
-    return decodeOutput(record.output);
+    return settlement.value;
   }
 
   /** The recorded step for this call, after checking that it matches. */
@@ -543,7 +520,7 @@ export class DurableFlowContext implements FlowContext {
     ref: StepKey,
     type: StepType,
     name: string,
-    input: unknown[],
+    input: unknown[] | number,
   ): StepRecord | undefined {
     const recorded = this.steps.get(ref.seq);
     if (recorded) {
@@ -557,7 +534,7 @@ export class DurableFlowContext implements FlowContext {
     recorded: StepRecord,
     type: StepType,
     name: string,
-    input: unknown[],
+    input: unknown[] | number,
   ): void {
     const diverged = (
       kind: "input_hash" | "type" | "unknown_type",

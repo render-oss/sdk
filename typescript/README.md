@@ -6,7 +6,7 @@ The official TypeScript SDK for Render. Define Workflow tasks and flows, manage 
 
 - **REST API Client**: Run, monitor, and manage task runs and flow runs
 - **Task Definition SDK**: Define and register tasks with decorators
-- **Durable Flows**: Flows that replay after a crash, with steps that retry in-process
+- **Durable Flows**: Flows that replay after a crash, steps that retry in-process, and sleeps of up to 30 days
 - **Server-Sent Events**: Real-time streaming of task run events
 - **Async/Await Support**: Modern Promise-based API
 - **TypeScript First**: Full type safety and IntelliSense support
@@ -163,9 +163,9 @@ For a root run, `ctx.metadata.rootTaskRunId` equals `ctx.metadata.taskRunId` and
 
 ### Durable Flows
 
-A flow is a task that resumes after a crash. Register one with `flow()`.
+A flow is a task that resumes after a crash or a sleep. Register one with `flow()`.
 Each `ctx` call in a flow is a durable **step**, and the SDK records its
-result. After a crash, the flow reruns from the top, and `ctx` calls for
+result. After a crash or a sleep, the flow reruns from the top, and `ctx` calls for
 finished steps return the recorded results instead of running again.
 
 ```typescript
@@ -197,6 +197,8 @@ flow({ name: "fulfillOrder" }, async (ctx, order: Order) => {
 | --------------------------------------- | -------------------------------------------------------------------- |
 | `ctx.step(name, fn, [args], { retry })` | Runs a plain function inline as the step `name`, retrying in-process |
 | `ctx.step(name, fn, { retry })`         | Runs a zero-argument function inline as the step `name`              |
+| `ctx.sleep(duration)`                   | Pauses the flow for 5 seconds to 30 days. See [Sleeping](#sleeping)  |
+| `ctx.invoke(task, [args])`              | Starts a registered task as its own task run                         |
 
 Rules for flow code:
 - **Be deterministic.** A replay must make the same `ctx` calls in the same
@@ -211,8 +213,44 @@ Rules for flow code:
 - If a step fails for good, `ctx.step` throws a `StepError`, which you can
   catch; a replay rethrows the same error.
 - **Don't pass secrets through step inputs or outputs.** Render stores them.
-- `ctx.invoke` and `ctx.sleep` are not supported yet, so flows can't run
-  registered tasks. Call the task's plain function with `ctx.step` instead.
+
+#### Sleeping
+
+`ctx.sleep` pauses a flow for 5 seconds to 30 days without holding a container.
+While it sleeps, the flow run's status is `sleeping` (`FlowRunStatus.SLEEPING`).
+When it wakes, it resumes in a new attempt that reruns the flow from the top:
+finished steps return their recorded results, and the finished sleep returns
+right away. A short sleep can finish within the same attempt.
+
+```typescript
+flow({ name: "remindToFinishSignup" }, async (ctx, email: string) => {
+  await ctx.step("sendWelcome", sendEmail, [email, "Welcome!"]);
+  await ctx.sleep("1d");
+  await ctx.step("sendReminder", sendEmail, [
+    email,
+    "Finish setting up your account",
+  ]);
+});
+```
+
+`ctx.sleep` takes the duration in one of three forms:
+
+```typescript
+await ctx.sleep("90m"); // a whole number and one unit: ms, s, m, h or d
+await ctx.sleep(5_400_000); // a whole number of milliseconds
+await ctx.sleep(Temporal.Duration.from({ hours: 1, minutes: 30 }));
+```
+
+The SDK accepts a `Temporal.Duration` from native `Temporal` or from a
+polyfill such as `temporal-polyfill`, and doesn't depend on one itself. A
+`Temporal.Duration` can use days and smaller units. `Temporal` needs a
+calendar date to measure weeks, months and years, so convert them to days
+first.
+- **Code outside steps runs again after every wake.** Keep side effects such
+  as sending email inside a step, so they run once.
+- **Sleep for the same duration on every replay.** The duration is part of the
+  replay check, so a flow that computes it from the clock outside a step fails
+  when it wakes. Read the clock inside a step instead.
 
 For limits, supported regions and how flow runs recover, see the
 [Workflows documentation](https://render.com/docs/workflows). To start and
@@ -448,7 +486,7 @@ console.log("Flow run ID:", flowRun.id);
 
 #### `render.workflows.runFlow(flowSlug, inputData, signalOrOptions?)`
 
-Starts a flow run and waits for it to finish. Resolves with the run's details whether it succeeded, failed or was canceled, so check `status`. The wait has no deadline; pass a signal to stop it.
+Starts a flow run and waits for it to finish. Resolves with the run's details whether it succeeded, failed or was canceled, so check `status`. The wait has no deadline and includes any time the flow spends sleeping; pass a signal to stop it.
 
 **Parameters:** Same as `startFlow`.
 

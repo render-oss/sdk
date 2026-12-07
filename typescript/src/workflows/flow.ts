@@ -7,9 +7,10 @@ import type { FlowDefinition, FlowFunction, FlowOptions } from "./types.js";
  *
  * A workflow takes a {@link FlowContext} as its first parameter, followed
  * by its inputs. Each `ctx` call is a durable step: `ctx.step(name, fn, [args])`
- * runs a plain function inline.
+ * runs a plain function inline, and `ctx.sleep("2d")` pauses without holding
+ * a container.
  *
- * After a crash, a later attempt reruns the workflow from the top, and `ctx`
+ * After a crash or a sleep, a later attempt reruns the workflow from the top, and `ctx`
  * calls for finished steps return their recorded results. Workflow code must
  * therefore be deterministic.
  *

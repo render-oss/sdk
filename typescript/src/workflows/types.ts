@@ -148,9 +148,15 @@ export type Payload = components["schemas"]["Payload"];
 
 export type StepCompleteResponse = components["schemas"]["StepCompleteResponse"];
 
+export type SleepRequest = components["schemas"]["SleepRequest"];
+
 export type WaitRequest = components["schemas"]["WaitRequest"];
 
 export type WaitResponse = components["schemas"]["WaitResponse"];
+
+export type WaitTargetsRequest = components["schemas"]["WaitTargetsRequest"];
+
+export type WaitTargetsResponse = components["schemas"]["WaitTargetsResponse"];
 
 export type DeterminismDetails = components["schemas"]["DeterminismDetails"];
 
@@ -204,17 +210,44 @@ export interface StepOptions {
   retry?: Retry;
 }
 
+type DurationUnit = "ms" | "s" | "m" | "h" | "d";
+
+/**
+ * A duration such as `"5000ms"`, `"30s"`, `"90m"` or `"2d"`: a whole number
+ * followed by one unit.
+ */
+// `${bigint}` rules out "1.5h", "1e3s" and "NaNms" at compile time; the
+// runtime check also rejects what it lets through, such as "-5s".
+export type DurationString = `${bigint}${DurationUnit}`;
+
+/**
+ * A `Temporal.Duration`, from native `Temporal` or a polyfill such as
+ * `temporal-polyfill` or `@js-temporal/polyfill`. Only the members the SDK
+ * uses are typed, so a `Duration` from any of them fits.
+ */
+export interface TemporalDuration {
+  readonly [Symbol.toStringTag]: string;
+  total(options: { unit: "milliseconds" }): number;
+}
+
+/**
+ * How long `ctx.sleep` waits: a {@link DurationString}, a whole number of
+ * milliseconds, or a {@link TemporalDuration} in days or smaller units.
+ */
+export type SleepDuration = DurationString | number | TemporalDuration;
+
 /**
  * The context passed to a workflow as its first argument.
  *
  * Every call on it is a durable step. A step's result is recorded once it
- * finishes, and when the workflow replays after a crash or a wait,
+ * finishes, and when the workflow replays after a crash, sleep or wait,
  * finished steps return their recorded result instead of running again.
  *
  * Workflow code must be deterministic: it has to make the same `ctx` calls in
  * the same order with the same inputs on every replay. Put anything
  * non-deterministic, such as I/O, clocks or random values, inside a step.
- * Steps run one at a time; `Promise.all` over `ctx` calls is not currently supported.
+ * Inline steps run one at a time; `Promise.all` over `ctx.step` calls is not
+ * currently supported.
  */
 export interface FlowContext {
   /** Metadata about this workflow run. */
@@ -222,9 +255,9 @@ export interface FlowContext {
 
   /**
    * Invoke a registered task detached: its own task run, on its own
-   * compute, under its own retry policy. The workflow waits for its result.
-   *
-   * Not supported yet: throws a `RenderError`. Use `step` instead.
+   * compute, under its own retry policy. It starts right away, whether or
+   * not the workflow awaits the result. The promise rejects with a
+   * `StepError` if the task fails.
    */
   invoke<TArgs extends unknown[], TResult>(
     task: TaskDefinition<TArgs, TResult>,
@@ -248,6 +281,15 @@ export interface FlowContext {
    * in history and the dashboard.
    */
   step<TResult>(name: string, fn: () => TResult, options?: StepOptions): Promise<Awaited<TResult>>;
+
+  /**
+   * Pause the flow for 5 seconds to 30 days. A sleep can stop this attempt and resume
+   * the flow in a new one.
+   *
+   * Takes `"90m"`, `5_400_000` (milliseconds) or
+   * `Temporal.Duration.from({ hours: 1, minutes: 30 })`.
+   */
+  sleep(duration: SleepDuration): Promise<void>;
 }
 
 /**

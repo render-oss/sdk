@@ -1,7 +1,11 @@
 import { RenderError } from "../errors.js";
 import { WorkflowTaskContext } from "./context.js";
+import { Attempt } from "./durable/attempt.js";
 import { DurableFlowContext } from "./durable/context.js";
 import { DeterminismError, WorkflowLimitError } from "./durable/errors.js";
+import { FlowScheduler } from "./durable/scheduler.js";
+import { stepStarterOnSocket } from "./durable/start.js";
+import { waitForAnyOnSocket } from "./durable/wait.js";
 import { decodeArgs } from "./encoding.js";
 import { TaskRegistry } from "./registry.js";
 import type { FlowMetadata, GetInputResponse, TaskErrorBody } from "./types.js";
@@ -136,17 +140,18 @@ export class TaskExecutor {
     input: GetInputResponse,
     inputData: unknown[],
   ): Promise<ExecutionOutcome> {
-    const context = new DurableFlowContext(this.udsClient, input);
-    const settled = Promise.resolve()
-      .then(() => flowMetadata.func(context, ...inputData))
-      .then(
-        (value) => ({ kind: "returned" as const, value }),
-        (error: unknown) => ({ kind: "threw" as const, error }),
-      );
-    const outcome = await Promise.race([settled, context.halted]);
+    const attempt = new Attempt();
+    const scheduler = new FlowScheduler(attempt, waitForAnyOnSocket(this.udsClient));
+    const context = new DurableFlowContext(
+      this.udsClient,
+      input,
+      attempt,
+      scheduler,
+      stepStarterOnSocket(this.udsClient),
+    );
+    const outcome = await scheduler.run(() => flowMetadata.func(context, ...inputData));
 
-    // A halt wins even if user code caught its error and carried on.
-    const halt = context.halt;
+    const halt = outcome.kind === "halted" ? outcome.halt : undefined;
     if (halt?.kind === "failed") {
       throw halt.error;
     }
