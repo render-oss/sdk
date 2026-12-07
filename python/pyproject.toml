@@ -46,7 +46,7 @@ dev = [
   "redis>=4.2.0",
   "ruff>=0.13,<0.14",
   "openapi-python-client>=0.30.0,<0.31",
-  "ty>=1.0.0,<2",
+  "ty>=1.2.0,<2",
 ]
 
 [tool.uv]
