@@ -4,6 +4,17 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.14.0] - 2026-12-07
+
+### Added
+
+- (Workflows) `ctx.sleep(duration)` pauses a flow for 5 seconds to 30 days. It takes a `DurationString` such as `"90m"` (a whole number and one of `ms`, `s`, `m`, `h` or `d`), a whole number of milliseconds, or a `Temporal.Duration` in days or smaller units from native `Temporal` or a polyfill. A duration outside that range, or in another form, throws a `RenderError`. The flow waits only when it awaits the sleep. The attempt then stops, and the flow resumes in a new attempt that replays it from the top.
+- (Workflows) `ctx.invoke(task, [args])` starts a registered task as its own task run. The task starts right away, and the flow waits for it only when it awaits the returned promise, so start several tasks before you await any to run them in parallel. The promise rejects with a `StepError` if the task fails.
+
+### Changed
+
+- (Workflows) Every request from a task or flow to Render times out after 60 seconds and retries, up to 25 tries in all. Before, a hung request blocked the attempt forever.
+
 ## [1.13.0] - 2026-12-03
 
 ### Added
