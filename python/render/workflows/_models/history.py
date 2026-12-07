@@ -6,7 +6,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
-from render.client.errors import FlowHistoryError, FlowHistoryErrorCode
+from render.client.errors import (
+    FlowHistoryError,
+    FlowHistoryErrorCode,
+    PurgedStepError,
+)
 from render.workflows._models.step import (
     StepAttemptRecord,
     StepError,
@@ -15,13 +19,19 @@ from render.workflows._models.step import (
     StepType,
 )
 
+STEP_HISTORY_WINDOW = 5
+"""How many steps behind the current one a flow attempt keeps in history."""
+
 
 @dataclass
 class History:
     steps: list[StepRecord] = field(default_factory=list)
-    """The recorded steps, in step key order."""
+    """The recorded steps, in step key order, from first_seq on."""
     step_attempts: dict[StepKey, list[StepAttemptRecord]] = field(default_factory=dict)
     """Failed inline attempts of open steps, by step, in attempt order."""
+    first_seq: int = field(default=0, init=False)
+    """The lowest seq history still holds. Steps before it were dropped by
+    truncate()."""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> History:
@@ -43,27 +53,50 @@ class History:
 
     def validate(self) -> None:
         """Check the invariants replay relies on, raising FlowHistoryError."""
-        validate_steps(self.steps, self.step_attempts)
+        validate_steps(self.steps, self.step_attempts, first_seq=self.first_seq)
+
+    def truncate(self, before_seq: int) -> None:
+        """Drop the steps before before_seq, and their attempts, to free their
+        payloads. A later lookup of a dropped step raises PurgedStepError."""
+        # Never past the last recorded step, so the next step recorded still
+        # sits at its seq's offset from first_seq.
+        end_seq = self.steps[-1].step_key.seq + 1 if self.steps else self.first_seq
+        before_seq = min(before_seq, end_seq)
+        if before_seq <= self.first_seq:
+            return
+
+        dropped = 0
+        while dropped < len(self.steps) and (
+            self.steps[dropped].step_key.seq < before_seq
+        ):
+            dropped += 1
+        del self.steps[:dropped]
+        for step_key in [k for k in self.step_attempts if k.seq < before_seq]:
+            del self.step_attempts[step_key]
+        self.first_seq = before_seq
 
     def step(self, step_key: StepKey) -> StepRecord | None:
         """The step recorded under step_key, or None if there isn't one."""
         # The index lookup relies on v1's assumption that each seq has one
-        # sub_key, so a step sits at the index of its seq. Validation still
-        # allows several sub_keys per seq, since that could change. Such a
-        # history shifts steps off their index, so fail rather than return
-        # the wrong step. Seqs can't skip one, so the last step's seq shows
-        # whether any seq holds more than one step.
-        if self.steps and self.steps[-1].step_key.seq != len(self.steps) - 1:
+        # sub_key, so a step sits at its seq's offset from first_seq.
+        # Validation still allows several sub_keys per seq, since that could
+        # change. Such a history shifts steps off their index, so fail rather
+        # than return the wrong step. Seqs can't skip one, so the last step's
+        # seq shows whether any seq holds more than one step.
+        self._check_kept(step_key)
+        last_seq = self.first_seq + len(self.steps) - 1
+        if self.steps and self.steps[-1].step_key.seq != last_seq:
             raise _several_steps_per_seq(step_key)
-        if step_key.seq >= len(self.steps):
+        if step_key.seq > last_seq:
             return None
-        step = self.steps[step_key.seq]
+        step = self.steps[self._index(step_key)]
         if step.step_key.seq != step_key.seq:
             raise _several_steps_per_seq(step_key)
         return step if step.step_key.sub_key == step_key.sub_key else None
 
     def attempts(self, step_key: StepKey) -> list[StepAttemptRecord]:
         """The step's recorded failed attempts, in attempt order."""
+        self._check_kept(step_key)
         return self.step_attempts.get(step_key, [])
 
     def get_step_state(self, step_key: StepKey) -> tuple[StepRecord | None, int]:
@@ -142,8 +175,8 @@ class History:
                 f"at {step.started_at}"
             )
 
-        # A step sits at the index of its seq, as step() checks.
-        self.steps[step_key.seq] = replace(
+        # A step sits at its seq's offset from first_seq, as step() checks.
+        self.steps[self._index(step_key)] = replace(
             step,
             completed_at=completed_at,
             output=output,
@@ -160,7 +193,15 @@ class History:
         step = self.step(step_key)
         if step is None or step.completed_at is None:
             raise ValueError(f"step {step_key} has no recorded completion")
-        self.steps[step_key.seq] = replace(step, output=output, error=error)
+        self.steps[self._index(step_key)] = replace(step, output=output, error=error)
+
+    def _check_kept(self, step_key: StepKey) -> None:
+        if step_key.seq < self.first_seq:
+            raise PurgedStepError(step_key, self.first_seq)
+
+    def _index(self, step_key: StepKey) -> int:
+        """Where the step sits in steps, once step() has found it."""
+        return step_key.seq - self.first_seq
 
 
 def _several_steps_per_seq(step_key: StepKey) -> FlowHistoryError:
@@ -173,18 +214,23 @@ def _several_steps_per_seq(step_key: StepKey) -> FlowHistoryError:
 
 
 def validate_steps(
-    steps: list[StepRecord], attempts: dict[StepKey, list[StepAttemptRecord]]
+    steps: list[StepRecord],
+    attempts: dict[StepKey, list[StepAttemptRecord]],
+    *,
+    first_seq: int = 0,
 ) -> None:
     """Check
-    - the steps' seqs count up from zero
+    - the steps' seqs count up from first_seq
     - only the last step is open
     - the last step's failed attempts fit it.
     """
     if not steps:
         return
-    if steps[0].step_key.seq != 0:
+    if steps[0].step_key.seq != first_seq:
         raise FlowHistoryError(
-            FlowHistoryErrorCode.STEP_SEQ, "expected seq 0", steps[0].step_key
+            FlowHistoryErrorCode.STEP_SEQ,
+            f"expected seq {first_seq}",
+            steps[0].step_key,
         )
 
     for prev, step in zip(steps, steps[1:], strict=False):

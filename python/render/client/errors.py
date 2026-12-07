@@ -306,6 +306,8 @@ class FlowHistoryErrorCode(str, Enum):
     """A step's failed attempts aren't numbered in increasing order."""
     SEQ_SUB_KEYS = "WFL-HIST-SEQ-SUB-KEYS"
     """A seq has several steps, which this SDK can't look up yet."""
+    PURGED = "WFL-HIST-PURGED"
+    """A step was looked up after it was dropped from history to free memory."""
 
 
 class FlowHistoryError(RenderError):
@@ -332,3 +334,18 @@ class FlowHistoryError(RenderError):
         super().__init__(f"{code.value}{where}: {message}")
         self.code = code
         self.step_key = step_key
+
+
+class PurgedStepError(FlowHistoryError):
+    """Exception for a lookup of a step that history dropped to free memory.
+
+    A flow attempt keeps only the steps near the one it's on, so this means
+    the SDK looked back further than that."""
+
+    def __init__(self, step_key: "StepKey", first_seq: int) -> None:
+        super().__init__(
+            FlowHistoryErrorCode.PURGED,
+            f"step was dropped from history, which keeps steps from seq {first_seq}",
+            step_key,
+        )
+        self.first_seq = first_seq

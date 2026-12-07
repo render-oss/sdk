@@ -19,7 +19,7 @@ from render.client.errors import (
     TerminalFlowError,
 )
 from render.client.errors import TimeoutError as SdkTimeoutError
-from render.workflows._models.history import History
+from render.workflows._models.history import STEP_HISTORY_WINDOW, History
 from render.workflows._models.step import (
     StepAttemptRecord,
     StepAttemptRequest,
@@ -117,7 +117,15 @@ class StepJournal:
         self._failure = failure
 
     def step_state(self, step_key: StepKey) -> tuple[StepRecord | None, int]:
-        """The step's record, if any, and the attempt a replay of it is on."""
+        """The step's record, if any, and the attempt a replay of it is on.
+
+        Steps more than STEP_HISTORY_WINDOW behind it are dropped from
+        history, so their payloads don't stay in memory for the rest of the
+        attempt.
+        """
+        # Replay only reads the current step and the steps after it, so the
+        # window is a margin, not something replay needs.
+        self._history.truncate(step_key.seq - STEP_HISTORY_WINDOW)
         return self._history.get_step_state(step_key)
 
     def attempts(self, step_key: StepKey) -> list[StepAttemptRecord]:

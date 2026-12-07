@@ -4,6 +4,8 @@ from render.workflows._models.history import (
     FlowHistoryError as FlowHistoryError,
     FlowHistoryErrorCode as FlowHistoryErrorCode,
     History as History,
+    PurgedStepError as PurgedStepError,
+    STEP_HISTORY_WINDOW as STEP_HISTORY_WINDOW,
     StepAttemptRecord as StepAttemptRecord,
     StepError as StepError,
     StepKey as StepKey,

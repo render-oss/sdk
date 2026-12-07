@@ -10,6 +10,7 @@ from render.workflows._utils.step_journal import (
     History as History,
     RateLimitError as RateLimitError,
     RunFailure as RunFailure,
+    STEP_HISTORY_WINDOW as STEP_HISTORY_WINDOW,
     SdkTimeoutError as SdkTimeoutError,
     ServerError as ServerError,
     StepAttemptRecord as StepAttemptRecord,

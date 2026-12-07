@@ -3,7 +3,11 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from render.client.errors import FlowHistoryError, FlowHistoryErrorCode
+from render.client.errors import (
+    FlowHistoryError,
+    FlowHistoryErrorCode,
+    PurgedStepError,
+)
 from render.workflows._models.history import (
     History,
     validate_attempts,
@@ -355,3 +359,113 @@ def test_history_rejects_a_completion_before_the_start():
 )
 def test_completed_failures_are_valid_history(steps):
     validate_steps(steps, {})
+
+
+def history_of(count, *, open_last=False):
+    """A history of count steps, the last one open with a failed attempt if
+    open_last."""
+    steps = [step(seq) for seq in range(count)]
+    attempts = {}
+    if open_last:
+        steps[-1] = step(count - 1, done=False)
+        attempts = {StepKey(seq=count - 1): [attempt(count - 1, 0)]}
+    return History(steps=steps, step_attempts=attempts)
+
+
+def test_truncate_drops_steps_before_the_seq():
+    history = history_of(5)
+    kept = history.steps[3:]
+
+    history.truncate(3)
+
+    assert history.steps == kept
+    assert history.first_seq == 3
+    assert history.step(StepKey(seq=3)) is kept[0]
+    assert history.get_step_state(StepKey(seq=4)) == (kept[1], 1)
+    assert history.step(StepKey(seq=5)) is None
+    history.validate()
+
+
+def test_truncate_drops_the_attempts_of_dropped_steps():
+    history = history_of(3, open_last=True)
+
+    history.truncate(3)
+
+    assert (history.steps, history.step_attempts) == ([], {})
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        lambda h, key: h.step(key),
+        lambda h, key: h.get_step_state(key),
+        lambda h, key: h.attempts(key),
+        lambda h, key: h.record_start(key, task_name="effect", started_at=STARTED),
+        lambda h, key: h.record_attempt(attempt(key.seq, 0)),
+        lambda h, key: h.record_complete(key, completed_at=ENDED),
+        lambda h, key: h.adopt_outcome(key, output=None, error=None),
+    ],
+    ids=[
+        "step",
+        "get_step_state",
+        "attempts",
+        "record_start",
+        "record_attempt",
+        "record_complete",
+        "adopt_outcome",
+    ],
+)
+def test_a_dropped_step_cannot_be_looked_up(lookup):
+    history = history_of(5)
+    history.truncate(3)
+
+    with pytest.raises(PurgedStepError) as raised:
+        lookup(history, StepKey(seq=2))
+
+    assert (raised.value.code, raised.value.step_key, raised.value.first_seq) == (
+        Code.PURGED,
+        StepKey(seq=2),
+        3,
+    )
+    assert str(raised.value).startswith("WFL-HIST-PURGED [seq=2]: ")
+
+
+@pytest.mark.parametrize("before_seq", [-1, 0, 2])
+def test_truncate_never_moves_back(before_seq):
+    history = history_of(5)
+    history.truncate(2)
+    kept = list(history.steps)
+
+    history.truncate(before_seq)
+
+    assert (history.steps, history.first_seq) == (kept, 2)
+
+
+def test_truncate_stops_after_the_last_recorded_step():
+    history = history_of(2)
+
+    history.truncate(10)
+
+    assert (history.steps, history.first_seq) == ([], 2)
+    # The next step recorded still lands where step() finds it.
+    history.record_start(StepKey(seq=2), task_name="effect", started_at=STARTED)
+    history.record_complete(StepKey(seq=2), completed_at=ENDED, output='"ok"')
+    assert history.step(StepKey(seq=2)).output == '"ok"'
+    history.validate()
+
+
+def test_truncated_history_still_finds_several_steps_per_seq():
+    history = History(
+        steps=[step(0), step(1), step(2, sub_key="a"), step(2, sub_key="b")]
+    )
+    history.truncate(1)
+
+    with pytest.raises(FlowHistoryError) as raised:
+        history.step(StepKey(seq=2, sub_key="b"))
+    assert raised.value.code == Code.SEQ_SUB_KEYS
+
+
+def test_validate_steps_counts_from_the_first_kept_seq():
+    validate_steps([step(3), step(4)], {}, first_seq=3)
+    with pytest.raises(FlowHistoryError, match="expected seq 2"):
+        validate_steps([step(3)], {}, first_seq=2)

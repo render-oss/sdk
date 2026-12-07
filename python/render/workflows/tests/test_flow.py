@@ -25,6 +25,7 @@ from render.client.errors import (
     TerminalFlowError,
 )
 from render.client.errors import TimeoutError as SdkTimeoutError
+from render.workflows._models.history import STEP_HISTORY_WINDOW
 from render.workflows._models.step import (
     StepAttemptResponse,
     StepCompleteResponse,
@@ -1844,6 +1845,36 @@ def test_steps_after_the_history_run_normally(mock_client):
     ] == [
         ("start", 1),
         ("complete", 1),
+    ]
+
+
+@pytest.mark.parametrize("recorded", [0, 25], ids=["first-run", "replay"])
+def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
+    ctx = replay_ctx(
+        mock_client,
+        [recorded_step(seq, "add", [seq], output=seq + 1) for seq in range(recorded)],
+    )
+    total = recorded + 15
+
+    def add(n):
+        if n < recorded:
+            must_not_run()
+        return n + 1
+
+    with ctx:
+        assert [ctx.step("add", add, seq) for seq in range(total)] == list(
+            range(1, total + 1)
+        )
+
+    history = ctx._journal._history
+    first_kept = total - 1 - STEP_HISTORY_WINDOW
+    assert history.first_seq == first_kept
+    assert [s.step_key.seq for s in history.steps] == list(range(first_kept, total))
+    assert [
+        (r["kind"], r.get("step_key", r.get("key"))["seq"])
+        for r in requests(mock_client)
+    ] == [
+        (kind, seq) for seq in range(recorded, total) for kind in ("start", "complete")
     ]
 
 
