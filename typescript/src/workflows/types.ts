@@ -115,7 +115,9 @@ export type TaskErrorBody = components["schemas"]["TaskError"];
 
 export type StepKey = components["schemas"]["StepKey"];
 
-export type StepRecord = components["schemas"]["StepRecord"];
+export type StepRecord = components["schemas"]["StepRecord"] & {
+  completion_batch?: number;
+};
 
 export type StepAttemptRecord = components["schemas"]["StepAttemptRecord"];
 
@@ -154,7 +156,9 @@ export type WaitRequest = components["schemas"]["WaitRequest"];
 
 export type WaitResponse = components["schemas"]["WaitResponse"];
 
-export type WaitTargetsRequest = components["schemas"]["WaitTargetsRequest"];
+export type WaitTargetsRequest = components["schemas"]["WaitTargetsRequest"] & {
+  completion_batch?: number;
+};
 
 export type WaitTargetsResponse = components["schemas"]["WaitTargetsResponse"];
 

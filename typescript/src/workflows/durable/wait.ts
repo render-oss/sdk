@@ -25,16 +25,25 @@ export interface FinishedStep {
   finished: Settlement;
 }
 
-/** `finished` is in the order the server recorded the steps finishing. */
+/** `finished` settles together, in seq order. */
 export type WaitResult = { action: "done"; finished: FinishedStep[] } | { action: "suspending" };
 
 export type WaitForAny = (targets: WaitTarget[]) => Promise<WaitResult>;
 
-export function waitForAnyOnSocket(client: UDSClient): WaitForAny {
-  return async (targets) =>
-    waitResultFrom(await client.wait({ targets: targets.map((step_key) => ({ step_key })) }));
+/** `batch` is recorded on each step the wait completes, as its completion_batch. */
+export type WaitForBatch = (targets: WaitTarget[], batch: number) => Promise<WaitResult>;
+
+export function waitForAnyOnSocket(client: UDSClient): WaitForBatch {
+  return async (targets, batch) =>
+    waitResultFrom(
+      await client.wait({
+        targets: targets.map((step_key) => ({ step_key })),
+        completion_batch: batch,
+      }),
+    );
 }
 
+/** The response lists results in request order, which is seq order. */
 export function waitResultFrom(response: WaitTargetsResponse): WaitResult {
   if (response.action === "suspending") {
     return { action: "suspending" };

@@ -301,21 +301,18 @@ export class DurableFlowContext implements FlowContext {
       );
     }
     const recorded = this.match(ref, "invoked", taskName, args);
-    if (recorded?.completed_at) {
-      return { finished: settlementOf(recorded) };
-    }
-
     if (!recorded) {
       return { start: this.starter.invoke(ref, taskName, args) };
     }
-    // An open row means the child already started.
+    // Even a completed child goes through the wait, so it settles in its
+    // recorded batch.
     return { target: ref };
   }
 
   private planSleep(ref: StepKey, durationMs: number): Planned {
     const recorded = this.match(ref, "sleep", "", durationMs);
     if (recorded?.completed_at) {
-      return { finished: { value: undefined } };
+      return { target: ref };
     }
     return { start: this.starter.sleep(ref, durationMs) };
   }

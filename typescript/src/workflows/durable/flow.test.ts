@@ -256,10 +256,14 @@ class FakeDurableServer {
       if (!row) {
         throw new Error(`wait on step ${step_key.seq}, which isn't recorded`);
       }
+      const complete = () => {
+        row.completed_at = now;
+        row.workflow_attempt = this.attempt;
+        row.completion_batch = body.completion_batch;
+      };
       if (!row.completed_at && row.type === "sleep") {
         if (this.sleepsDue) {
-          row.completed_at = now;
-          row.workflow_attempt = this.attempt;
+          complete();
         }
       } else if (!row.completed_at) {
         if (row.type !== "invoked") {
@@ -267,11 +271,9 @@ class FakeDurableServer {
         }
         const answer = this.wait(row.child_run_id ?? "");
         if (answer.action === "done") {
-          const { complete, error } = answer;
-          row.completed_at = now;
-          row.workflow_attempt = this.attempt;
-          if (complete) row.output = complete.output;
-          if (error) row.error = { name: "TaskError", message: error.details };
+          if (answer.complete) row.output = answer.complete.output;
+          if (answer.error) row.error = { name: "TaskError", message: answer.error.details };
+          complete();
         }
       }
       return row.completed_at
@@ -1540,12 +1542,11 @@ describe("workflow", () => {
       expect(await server.execute()).toEqual({ outcome: "stopped" });
       expect(server.callbacks).toHaveLength(0);
 
-      // Wake: the recorded sleep's wake time has passed.
-      const sleepRow = server.steps.get(1);
-      if (sleepRow) sleepRow.completed_at = new Date().toISOString();
+      // Wake: the open sleep is renewed, and is due, so /wait completes it.
+      server.sleepsDue = true;
       server.requests.length = 0;
       await server.execute();
-      expect(server.paths()).toEqual(["/input", "/callback"]);
+      expect(server.paths()).toEqual(["/input", "/step-sleep", "/wait", "/callback"]);
       expect(prep).toHaveBeenCalledTimes(1);
       expect(server.output()).toBe("awake");
     });
@@ -1700,6 +1701,166 @@ describe("workflow", () => {
         reason: "system_error",
         details: expect.stringContaining("workflow execution is paused"),
       });
+    });
+  });
+
+  describe("replay in completion order", () => {
+    const at = new Date().toISOString();
+    const completed = (
+      seq: number,
+      row: Partial<StepRecord> & Pick<StepRecord, "type">,
+      batch?: number,
+    ): StepRecord => ({
+      step_key: { seq },
+      workflow_attempt: 0,
+      started_at: at,
+      completed_at: at,
+      ...(batch && { completion_batch: batch }),
+      ...row,
+    });
+    const sleepStep = (seq: number, ms: number, batch: number) =>
+      completed(seq, { type: "sleep", input: b64(ms) }, batch);
+    const inlineStep = (seq: number, name: string, output: unknown) =>
+      completed(seq, { type: "inline", task_name: name, input: b64([]), output: b64([output]) });
+
+    async function replay(steps: StepRecord[]): Promise<{ error?: unknown }> {
+      server.attempt = 1;
+      for (const step of steps) {
+        server.steps.set(step.step_key.seq, step);
+      }
+      return server.execute();
+    }
+
+    it("settles a race over two sleeps in the order they completed", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        const first = await Promise.race([
+          ctx.sleep("1m").then(() => "short"),
+          ctx.sleep("2m").then(() => "long"),
+        ]);
+        return ctx.step(first, () => first);
+      });
+      await serve("wf");
+
+      // The 2m sleep completed first.
+      const { error } = await replay([
+        sleepStep(0, 60_000, 2),
+        sleepStep(1, 120_000, 1),
+        inlineStep(2, "long", "long"),
+      ]);
+
+      expect(error).toBeUndefined();
+      expect(server.output()).toBe("long");
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("settles a race between a sleep and a task in the order they completed", async () => {
+      const charge = task({ name: "charge" }, () => "charged");
+      flow({ name: "wf" }, async (ctx) => {
+        const first = await Promise.race([
+          ctx.sleep("10m").then(() => "timeout"),
+          ctx.invoke(charge),
+        ]);
+        return ctx.step(first, () => first);
+      });
+      await serve("wf");
+
+      const { error } = await replay([
+        sleepStep(0, 600_000, 2),
+        completed(
+          1,
+          { type: "invoked", task_name: "charge", input: b64([]), output: b64(["charged"]) },
+          1,
+        ),
+        inlineStep(2, "charged", "charged"),
+      ]);
+
+      expect(error).toBeUndefined();
+      expect(server.output()).toBe("charged");
+    });
+
+    it("numbers the steps that follow each task in the order the tasks finished", async () => {
+      const work = task({ name: "work" }, (_ctx, id: string) => id);
+      flow({ name: "wf" }, (ctx) =>
+        Promise.all(
+          ["a", "b", "c"].map((id) =>
+            ctx.invoke(work, [id]).then((r) => ctx.step(`handle-${r}`, () => r)),
+          ),
+        ),
+      );
+      await serve("wf");
+      // Each /wait finishes one task: c, then b, then a.
+      const finishOrder = ["child-2", "child-1", "child-0"];
+      server.wait = (childRunId) => {
+        if (childRunId !== finishOrder[0]) return { action: "suspending" };
+        finishOrder.shift();
+        return { action: "done", complete: { output: b64([childRunId]) } };
+      };
+
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      const live = server.output();
+      const handled = () =>
+        [...server.steps.values()].filter((s) => s.type === "inline").map((s) => s.task_name);
+      expect(handled()).toEqual(["handle-child-2", "handle-child-1", "handle-child-0"]);
+      const waits = server.requests
+        .filter((r) => r.path === "/wait")
+        .map((r) => r.body.completion_batch);
+      expect(waits).toEqual([1, 2, 3]);
+
+      server.requests.length = 0;
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      expect(server.output()).toEqual(live);
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("settles steps a failed /wait completed with the retry's, live and on replay", async () => {
+      const work = task({ name: "work" }, (_ctx, id: string) => id);
+      const follow = task({ name: "follow" }, (_ctx, id: string) => id);
+      // b's branch takes more microtask hops before its next ctx call, so a's
+      // branch calls first when both settle together.
+      const hops = async (n: number) => {
+        for (let i = 0; i < n; i++) await Promise.resolve();
+      };
+      flow({ name: "wf" }, (ctx) =>
+        Promise.all(
+          ["a", "b"].map((id) =>
+            ctx.invoke(work, [id]).then(async (r) => {
+              await hops(id === "b" ? 3 : 0);
+              return ctx.invoke(follow, [r]);
+            }),
+          ),
+        ),
+      );
+      await serve("wf");
+      server.wait = (childRunId) => {
+        if (childRunId === "child-0") {
+          // An earlier /wait completed b, then failed before the SDK saw it.
+          // The retry sent the same batch, so a joins b's.
+          const b = server.steps.get(1);
+          if (b && !b.completed_at) {
+            b.completed_at = new Date().toISOString();
+            b.output = b64(["b"]);
+            b.completion_batch = server.requests.at(-1)?.body.completion_batch;
+          }
+          return { action: "done", complete: { output: b64(["a"]) } };
+        }
+        return { action: "done", complete: { output: b64([childRunId]) } };
+      };
+
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      const followed = () =>
+        [...server.steps.values()]
+          .filter((s) => s.task_name === "follow")
+          .sort((x, y) => x.step_key.seq - y.step_key.seq)
+          .map((s) => unb64(s.input ?? "")[0]);
+      expect(followed()).toEqual(["a", "b"]);
+      expect(server.steps.get(0)?.completion_batch).toBe(1);
+      expect(server.steps.get(1)?.completion_batch).toBe(1);
+      const live = server.output();
+
+      server.requests.length = 0;
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      expect(server.output()).toEqual(live);
+      expect(server.paths()).toEqual(["/input", "/callback"]);
     });
   });
 
