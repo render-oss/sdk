@@ -9,6 +9,7 @@ from render.workflows.context import (
     TaskRunMetadata,
     WorkflowTaskContext,
 )
+from render.workflows.durable_context import FlowSuspended
 from render.workflows.flow import FlowDefinition
 from render.workflows.runner import start
 from render.workflows.task import (
@@ -32,6 +33,7 @@ __all__ = [
     "FlowContext",
     "FlowDefinition",
     "FlowRunMetadata",
+    "FlowSuspended",
     "WorkflowTaskContext",
     "Workflows",
     # Deprecated: use Workflows.task and Workflows.start() instead

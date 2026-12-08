@@ -20,6 +20,7 @@ from render.client.errors import (
     FlowUnreachableError,
     RateLimitError,
     RenderError,
+    ResponseParseError,
     ServerError,
     StepError,
     TerminalFlowError,
@@ -42,6 +43,7 @@ from render.workflows._models.task import (
     InputResponse,
     TaskErrorReason,
 )
+from render.workflows._models.wait import FinishedStep, WaitResult
 from render.workflows._models.wire import parse_time
 from render.workflows._utils import clock
 from render.workflows.app import Workflows
@@ -49,11 +51,12 @@ from render.workflows.client import CallbackRequest, Status, UDSClient
 from render.workflows.context import FlowRunMetadata
 from render.workflows.durable_context import (
     DurableFlowContext,
+    FlowSuspended,
     _current_step_context,
 )
 from render.workflows.executor import TaskExecutor
 from render.workflows.flow import FlowDefinition
-from render.workflows.runner import register_async
+from render.workflows.runner import register_async, run_async
 from render.workflows.task import Retry
 
 
@@ -95,7 +98,7 @@ def ctx(mock_client):
 
 def test_flow_registers_with_the_workflow_flag(app):
     @app.flow
-    def wf(ctx, order_id: str) -> str:
+    async def wf(ctx, order_id: str) -> str:
         return order_id
 
     assert isinstance(wf, FlowDefinition)
@@ -106,7 +109,7 @@ def test_flow_registers_with_the_workflow_flag(app):
 
 def test_flow_ignores_the_default_retry(app):
     @app.flow
-    def wf(ctx) -> None:
+    async def wf(ctx) -> None:
         pass
 
     options = app._registry.get_task("wf").options
@@ -119,12 +122,18 @@ def test_flow_rejects_a_retry_policy(app):
         app.flow(retry=Retry(max_retries=1, wait_duration_ms=10))
 
 
-def test_flow_must_be_sync(app):
-    with pytest.raises(ValueError, match="must be a sync function"):
+def test_a_sync_flow_is_rejected_with_how_to_migrate(app):
+    with pytest.raises(
+        ValueError,
+        match=r"must be an async function. Define it with async def and "
+        r"await each ctx call",
+    ):
 
         @app.flow
-        async def wf(ctx) -> None:
+        def wf(ctx) -> None:
             pass
+
+    assert app._registry.get_task("wf") is None
 
 
 def test_input_response_parses_workflow_fields():
@@ -142,7 +151,7 @@ async def test_registration_sends_the_workflow_flag(mocker, app):
         pass
 
     @app.flow
-    def wf(ctx) -> None:
+    async def wf(ctx) -> None:
         pass
 
     mocker.patch(
@@ -164,87 +173,70 @@ async def test_registration_sends_the_workflow_flag(mocker, app):
 # The flow context
 
 
-def test_invoking_a_registered_task_is_not_supported_yet(app, ctx):
-    @app.task
-    def charge(ctx, order_id: str) -> str:
-        return order_id
-
-    with pytest.raises(NotImplementedError, match="registered task"):
-        ctx.invoke(charge, "o-1")
-    assert ctx._next_seq == 0
-
-
-def test_sleeping_is_not_supported_yet(ctx):
-    with pytest.raises(NotImplementedError, match="ctx.sleep: .* isn't supported yet"):
-        ctx.sleep(timedelta(seconds=1))
-    assert ctx._next_seq == 0
-
-
-def test_invoke_takes_a_registered_task(ctx):
+@pytest.mark.asyncio
+async def test_invoke_takes_a_registered_task(ctx):
     def charge(order_id: str) -> str:
         return order_id
 
     with pytest.raises(TypeError, match="Use ctx.step"):
-        ctx.invoke(charge, "o-1")
+        await ctx.invoke(charge, "o-1")
 
 
-def test_step_takes_a_plain_function(app, ctx):
+@pytest.mark.asyncio
+async def test_step_takes_a_plain_function(app, ctx):
     @app.task
     def charge(ctx, order_id: str) -> str:
         return order_id
 
     with pytest.raises(TypeError, match="Use ctx.invoke to run it"):
-        ctx.step("charge", charge, "o-1")
+        await ctx.step("charge", charge, "o-1")
 
 
-def test_an_async_step_is_not_supported_yet(ctx):
-    async def charge(order_id: str) -> str:
-        return order_id
-
-    with pytest.raises(TypeError, match="Async steps aren't supported yet"):
-        ctx.step("charge", charge, "o-1")
-
-
-def test_a_flow_cannot_run_a_flow(app, ctx):
+@pytest.mark.asyncio
+async def test_a_flow_cannot_run_a_flow(app, ctx):
     @app.flow
-    def other(ctx) -> None:
+    async def other(ctx) -> None:
         pass
 
     with pytest.raises(TypeError, match="can't invoke another flow"):
-        ctx.invoke(other)
+        await ctx.invoke(other)
     with pytest.raises(TypeError, match="can't run another flow"):
-        ctx.step("other", other)
+        await ctx.step("other", other)
 
 
-def test_a_step_takes_its_name_first(ctx):
+@pytest.mark.asyncio
+async def test_a_step_takes_its_name_first(ctx):
     def charge(order_id: str) -> str:
         return order_id
 
     with pytest.raises(TypeError, match="takes the step's name first"):
-        ctx.step(charge, "o-1")
+        await ctx.step(charge, "o-1")
 
 
-def test_a_step_name_cannot_be_empty(ctx):
+@pytest.mark.asyncio
+async def test_a_step_name_cannot_be_empty(ctx):
     with pytest.raises(ValueError, match="non-empty step name"):
-        ctx.step("", lambda: 1)
+        await ctx.step("", lambda: 1)
 
 
-def test_a_step_is_recorded_under_its_given_name(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_a_step_is_recorded_under_its_given_name(ctx, mock_client):
     def charge() -> str:
         return "ok"
 
-    ctx.step("charge_card", charge)
+    await ctx.step("charge_card", charge)
 
     start = requests(mock_client)[0]
     assert start["task_name"] == "charge_card"
 
 
-def test_function_arguments_must_be_positional(ctx):
+@pytest.mark.asyncio
+async def test_function_arguments_must_be_positional(ctx):
     def charge(order_id: str) -> str:
         return order_id
 
     with pytest.raises(TypeError, match="positionally"):
-        ctx.step("charge", charge, order_id="o-1")
+        await ctx.step("charge", charge, order_id="o-1")
 
 
 STEP_WRITES = ("step_start", "step_attempt", "step_complete")
@@ -269,8 +261,9 @@ def final_error(complete):
     return decode(complete["outcome"]["final_attempt"]["error"]["data"])
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("circular", [False, True], ids=["datetime", "circular"])
-def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
+async def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     ctx, mock_client, mocker, circular
 ):
     value = []
@@ -290,7 +283,7 @@ def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     with pytest.raises(
         StepError, match=f"Step 'charge' failed with {error_name}"
     ) as raised:
-        ctx.step(
+        await ctx.step(
             "charge",
             charge,
             value,
@@ -300,7 +293,7 @@ def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     assert calls == 0
     sleep.assert_not_called()
     assert ctx._next_seq == 1
-    assert ctx._in_flight is False
+    assert ctx._open_step is None
     assert (raised.value.step_name, raised.value.error_name) == ("charge", error_name)
     assert (raised.value.session_id, raised.value.step_key) == (
         "trn-1",
@@ -328,19 +321,20 @@ def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     assert error_name in final_error(complete)["stack"]
 
     # Once recorded, the failure is catchable and a later step can run.
-    assert ctx.step("next", lambda: "ok") == "ok"
+    assert await ctx.step("next", lambda: "ok") == "ok"
     assert ctx.run_failure is None
     assert len(requests(mock_client)) == 4
 
 
-def test_steps_run_in_the_order_the_flow_calls_them(ctx, mock_client):
-    def wf() -> list[str]:
+@pytest.mark.asyncio
+async def test_steps_run_in_the_order_the_flow_calls_them(ctx, mock_client):
+    async def wf() -> list[str]:
         return [
-            ctx.step("first", lambda: "a"),
-            ctx.step("second", lambda: "b"),
+            await ctx.step("first", lambda: "a"),
+            await ctx.step("second", lambda: "b"),
         ]
 
-    assert wf() == ["a", "b"]
+    assert await wf() == ["a", "b"]
     assert [
         (r["kind"], r.get("step_key", r.get("key"))["seq"])
         for r in requests(mock_client)
@@ -368,11 +362,12 @@ def sleeps(mocker):
     return mocker.patch("render.workflows.durable_context.time").sleep
 
 
-def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     def charge(order_id: str, total: int) -> dict:
         return {"id": f"ch-{order_id}", "total": total}
 
-    result = ctx.step("charge", charge, "o-1", 30)
+    result = await ctx.step("charge", charge, "o-1", 30)
 
     assert result == {"id": "ch-o-1", "total": 30}
     start, complete = requests(mock_client)
@@ -389,33 +384,36 @@ def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     assert "final_attempt" not in complete["outcome"]
 
 
-def test_losing_completion_returns_the_recorded_output(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_losing_completion_returns_the_recorded_output(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False, outcome=StepResult(output='{"id": "ch-first"}')
     )
 
-    assert ctx.step("charge", lambda: {"id": "ch-stale"}) == {"id": "ch-first"}
+    assert await ctx.step("charge", lambda: {"id": "ch-stale"}) == {"id": "ch-first"}
     (step,) = ctx._journal._history.steps
     assert step.output == '{"id": "ch-first"}'
 
 
-def test_losing_completion_raises_the_recorded_error(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_losing_completion_raises_the_recorded_error(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False,
         outcome=StepResult(error=WireStepError(name="ValueError", message="first")),
     )
 
     with pytest.raises(StepError, match="first"):
-        ctx.step("charge", lambda: "stale")
+        await ctx.step("charge", lambda: "stale")
     assert ctx.run_failure is None
 
 
-def test_losing_failure_returns_the_recorded_output(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_losing_failure_returns_the_recorded_output(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False, outcome=StepResult(output='"recorded"')
     )
 
-    assert ctx.step("charge", out_of_retries) == "recorded"
+    assert await ctx.step("charge", out_of_retries) == "recorded"
     assert ctx.run_failure is None
 
 
@@ -432,11 +430,12 @@ def test_step_complete_response_parses_the_recorded_outcome():
     assert empty.outcome == StepResult()
 
 
-def test_losing_completion_without_an_outcome_fails_the_run(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_losing_completion_without_an_outcome_fails_the_run(ctx, mock_client):
     mock_client.step_complete.return_value = StepCompleteResponse(applied=False)
 
     with pytest.raises(ExecutionError, match="no recorded outcome") as raised:
-        ctx.step("charge", lambda: "stale")
+        await ctx.step("charge", lambda: "stale")
     assert ctx.run_failure is raised.value
 
 
@@ -445,13 +444,15 @@ def test_success_without_an_output_sends_only_its_completion_time():
     assert outcome.to_dict() == {"completed_at": "2026-10-12T10:00:01Z"}
 
 
-def test_lambda_step_uses_its_name(ctx, mock_client):
-    ctx.step("receipt_id", lambda: "r-1")
+@pytest.mark.asyncio
+async def test_lambda_step_uses_its_name(ctx, mock_client):
+    await ctx.step("receipt_id", lambda: "r-1")
     assert requests(mock_client)[0]["task_name"] == "receipt_id"
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("value", [None, "YWJj", {"items": [None, "caf\u00e9", 3]}])
-def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
+async def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
     client = UDSClient(str(tmp_path / "test.sock"))
     writes = []
 
@@ -461,7 +462,7 @@ def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
 
     monkeypatch.setattr("render.workflows.client.request_json_sync", request)
     ctx = DurableFlowContext(client, flow_input())
-    assert ctx.step("echo", lambda item: item, value) == value
+    assert await ctx.step("echo", lambda item: item, value) == value
 
     start, complete = writes
     assert start[:2] == ("POST", "/step-inline/start")
@@ -484,11 +485,12 @@ def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
     )
 
 
-def test_result_is_returned_as_a_replay_would_see_it(ctx):
+@pytest.mark.asyncio
+async def test_result_is_returned_as_a_replay_would_see_it(ctx):
     def pair() -> tuple:
         return (1, 2)
 
-    assert ctx.step("pair", pair) == [1, 2]
+    assert await ctx.step("pair", pair) == [1, 2]
 
 
 @pytest.mark.asyncio
@@ -497,8 +499,8 @@ async def test_a_failed_step_fails_the_flow_run(app, mock_client):
         raise ValueError("card declined")
 
     @app.flow
-    def wf(ctx) -> None:
-        ctx.step("declined", declined)
+    async def wf(ctx) -> None:
+        await ctx.step("declined", declined)
 
     with pytest.raises(RuntimeError, match="card declined"):
         await TaskExecutor(app._registry, mock_client).execute(
@@ -521,8 +523,9 @@ def test_step_attempt_response_requires_applied():
         StepAttemptResponse.from_dict({})
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("applied", [True, False], ids=["applied", "duplicate"])
-def test_retry_records_each_failure_before_retrying(
+async def test_retry_records_each_failure_before_retrying(
     ctx, mock_client, sleeps, mocker, applied
 ):
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
@@ -538,7 +541,7 @@ def test_retry_records_each_failure_before_retrying(
 
     mock_client.step_attempt.return_value = StepAttemptResponse(applied=applied)
 
-    result = ctx.step(
+    result = await ctx.step(
         "flaky",
         flaky,
         [],
@@ -558,7 +561,8 @@ def test_retry_records_each_failure_before_retrying(
     assert [call.args[0] for call in sleeps.call_args_list] == [0.1, 0.2]
 
 
-def test_step_function_sees_its_step_context(ctx, sleeps):
+@pytest.mark.asyncio
+async def test_step_function_sees_its_step_context(ctx, sleeps):
     seen = []
 
     def flaky():
@@ -567,14 +571,15 @@ def test_step_function_sees_its_step_context(ctx, sleeps):
         if step.attempt == 0:
             raise ConnectionError("timeout")
 
-    ctx.step("first", lambda: None)
-    ctx.step("flaky", flaky, retry=Retry(max_retries=1, wait_duration_ms=0))
+    await ctx.step("first", lambda: None)
+    await ctx.step("flaky", flaky, retry=Retry(max_retries=1, wait_duration_ms=0))
 
     assert seen == [("flaky", 1, 0), ("flaky", 1, 1)]
     assert _current_step_context() is None
 
 
-def test_step_context_is_read_only(ctx):
+@pytest.mark.asyncio
+async def test_step_context_is_read_only(ctx):
     def tamper():
         step = _current_step_context()
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -582,7 +587,7 @@ def test_step_context_is_read_only(ctx):
         with pytest.raises(dataclasses.FrozenInstanceError):
             step.retry.wait_duration_ms = 0
 
-    ctx.step("tamper", tamper, retry=Retry(max_retries=1, wait_duration_ms=100))
+    await ctx.step("tamper", tamper, retry=Retry(max_retries=1, wait_duration_ms=100))
 
 
 def unencodable_arg(arg):
@@ -610,7 +615,8 @@ def unencodable_result():
     ],
     ids=["unencodable-arg", "out-of-retries", "unencodable-result"],
 )
-def test_unacknowledged_failure_stops_the_attempt(
+@pytest.mark.asyncio
+async def test_unacknowledged_failure_stops_the_attempt(
     ctx, mock_client, sleeps, fn, args, error_name
 ):
     lost = ServerError("write was not acknowledged")
@@ -620,11 +626,11 @@ def test_unacknowledged_failure_stops_the_attempt(
     with pytest.raises(
         FlowUnreachableError, match="write was not acknowledged"
     ) as raised:
-        ctx.step("charge", fn, *args)
+        await ctx.step("charge", fn, *args)
     assert raised.value.__cause__ is lost
 
     with pytest.raises(FlowUnreachableError) as later:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert later.value is raised.value
 
 
@@ -632,7 +638,8 @@ def test_unacknowledged_failure_stops_the_attempt(
     "fn, args",
     [(out_of_retries, ()), (unencodable_arg, (object(),)), (unencodable_result, ())],
 )
-def test_step_failure_becomes_catchable_only_after_completion_ack(
+@pytest.mark.asyncio
+async def test_step_failure_becomes_catchable_only_after_completion_ack(
     ctx, mock_client, fn, args
 ):
     pending = []
@@ -642,29 +649,32 @@ def test_step_failure_becomes_catchable_only_after_completion_ack(
 
     mock_client.step_complete.side_effect = acknowledge
     with pytest.raises(StepError):
-        ctx.step("fn", fn, *args)
+        await ctx.step("fn", fn, *args)
 
     assert pending == [None]
     assert ctx.run_failure is None
-    assert ctx.step("fallback", lambda: "fallback") == "fallback"
+    assert await ctx.step("fallback", lambda: "fallback") == "fallback"
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error_type", [TerminalFlowError, FlowUnreachableError])
-def test_runtime_failure_stops_without_recording(ctx, mock_client, sleeps, error_type):
+async def test_runtime_failure_stops_without_recording(
+    ctx, mock_client, sleeps, error_type
+):
     error = error_type("runtime stopped")
 
     def fail():
         raise error
 
     with pytest.raises(error_type) as raised:
-        ctx.step("fail", fail, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step("fail", fail, retry=Retry(max_retries=3, wait_duration_ms=10))
 
     assert raised.value is error
     assert ctx.run_failure is error
     assert [r["kind"] for r in requests(mock_client)] == ["start"]
     sleeps.assert_not_called()
     with pytest.raises(error_type) as later:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert later.value is error
 
 
@@ -681,24 +691,26 @@ def flaky_once():
     return flaky
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("write", ["step_start", "step_attempt", "step_complete"])
-def test_failed_step_write_fails_the_run(ctx, mock_client, sleeps, write):
+async def test_failed_step_write_fails_the_run(ctx, mock_client, sleeps, write):
     getattr(mock_client, write).side_effect = ServerError("write was not acknowledged")
     retry = Retry(max_retries=1, wait_duration_ms=0)
 
     with pytest.raises(FlowUnreachableError, match="not acknowledged") as raised:
-        ctx.step("charge", flaky_once(), retry=retry)
+        await ctx.step("charge", flaky_once(), retry=retry)
     assert isinstance(raised.value.__cause__, ServerError)
     sent = len(requests(mock_client))
 
     # The flow caught the error, but the run can't go on past the write.
     with pytest.raises(FlowUnreachableError) as later:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert later.value is raised.value
     assert len(requests(mock_client)) == sent
 
 
-def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
     calls = 0
 
     def flaky():
@@ -709,7 +721,7 @@ def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
     mock_client.step_attempt.side_effect = ServerError("write was not acknowledged")
 
     with pytest.raises(FlowUnreachableError, match="not acknowledged"):
-        ctx.step("flaky", flaky, retry=Retry(max_retries=2, wait_duration_ms=100))
+        await ctx.step("flaky", flaky, retry=Retry(max_retries=2, wait_duration_ms=100))
 
     assert calls == 1
     assert [request["kind"] for request in requests(mock_client)] == [
@@ -719,15 +731,16 @@ def test_failed_attempt_write_does_not_retry(ctx, mock_client, sleeps):
     sleeps.assert_not_called()
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("max_retries", [0, -1])
-def test_inline_step_raises_step_error_after_its_last_attempt(
+async def test_inline_step_raises_step_error_after_its_last_attempt(
     ctx, mock_client, sleeps, max_retries
 ):
     def declined() -> None:
         raise ValueError("card declined")
 
     with pytest.raises(StepError, match="card declined") as raised:
-        ctx.step(
+        await ctx.step(
             "declined",
             declined,
             retry=Retry(max_retries=max_retries, wait_duration_ms=10),
@@ -752,15 +765,16 @@ def test_inline_step_raises_step_error_after_its_last_attempt(
     assert "output" not in writes[-1]["outcome"]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("character", ["x", "界"])
-def test_failed_step_records_the_end_of_a_long_stack(ctx, mock_client, character):
+async def test_failed_step_records_the_end_of_a_long_stack(ctx, mock_client, character):
     message = "card declined " + character * 20_000
 
     def charge() -> None:
         raise ValueError(message)
 
     with pytest.raises(ExecutionError):
-        ctx.step("charge", charge)
+        await ctx.step("charge", charge)
 
     (_, complete) = requests(mock_client)
     stack = final_error(complete)["stack"]
@@ -777,7 +791,8 @@ class CardDeclined(Exception):
         self.retry_after = retry_after
 
 
-def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
     def charge() -> None:
         error = CardDeclined("insufficient_funds")
         # What add_note sets, on Pythons that have it.
@@ -785,7 +800,7 @@ def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
         raise error
 
     with pytest.raises(StepError) as raised:
-        ctx.step("charge", charge)
+        await ctx.step("charge", charge)
 
     assert raised.value.error_data == {
         "code": "insufficient_funds",
@@ -800,12 +815,15 @@ def test_failed_step_records_the_fields_its_error_set(ctx, mock_client):
     [ValueError("plain"), CardDeclined(object(), retry_after=datetime(2026, 10, 30))],
     ids=["no-fields", "unencodable"],
 )
-def test_failed_step_without_encodable_fields_records_no_data(ctx, mock_client, error):
+@pytest.mark.asyncio
+async def test_failed_step_without_encodable_fields_records_no_data(
+    ctx, mock_client, error
+):
     def charge() -> None:
         raise error
 
     with pytest.raises(StepError) as raised:
-        ctx.step("charge", charge)
+        await ctx.step("charge", charge)
 
     assert raised.value.error_data is None
     (_, complete) = requests(mock_client)
@@ -828,7 +846,8 @@ def test_failed_step_without_encodable_fields_records_no_data(ctx, mock_client, 
     ],
     ids=["mixed-fields", "oversized-field", "total-budget", "unicode-budget"],
 )
-def test_failed_step_preserves_fields_that_encode_and_fit(
+@pytest.mark.asyncio
+async def test_failed_step_preserves_fields_that_encode_and_fit(
     ctx, mock_client, fields, expected
 ):
     def charge() -> None:
@@ -837,7 +856,7 @@ def test_failed_step_preserves_fields_that_encode_and_fit(
         raise error
 
     with pytest.raises(StepError) as raised:
-        ctx.step("charge", charge)
+        await ctx.step("charge", charge)
 
     assert raised.value.error_data == expected
     (_, complete) = requests(mock_client)
@@ -846,11 +865,12 @@ def test_failed_step_preserves_fields_that_encode_and_fit(
     assert json.loads(data) == expected
 
 
-def test_missing_validated_step_input_is_terminal(ctx, mock_client, monkeypatch):
+@pytest.mark.asyncio
+async def test_missing_validated_step_input_is_terminal(ctx, mock_client, monkeypatch):
     monkeypatch.setattr(ctx, "_checked_args", lambda *args: None)
 
     with pytest.raises(TerminalFlowError, match="step input is missing") as raised:
-        ctx.step("charge", must_not_run)
+        await ctx.step("charge", must_not_run)
 
     assert ctx.run_failure is raised.value
     assert [w["kind"] for w in requests(mock_client)] == ["start"]
@@ -861,18 +881,22 @@ def test_missing_validated_step_input_is_terminal(ctx, mock_client, monkeypatch)
     [('{"code": "expired"}', {"code": "expired"}), ("not json", "not json")],
     ids=["json", "raw"],
 )
-def test_replayed_step_failure_carries_its_recorded_data(mock_client, data, expected):
+@pytest.mark.asyncio
+async def test_replayed_step_failure_carries_its_recorded_data(
+    mock_client, data, expected
+):
     step = recorded_step(0, "charge", [], error=("CardDeclined", "card declined"))
     step["error"]["data"] = data
 
     with pytest.raises(StepError) as raised:
-        replay_ctx(mock_client, [step]).step("charge", must_not_run)
+        await replay_ctx(mock_client, [step]).step("charge", must_not_run)
 
     assert raised.value.error_data == expected
     assert requests(mock_client) == []
 
 
-def test_inline_step_fails_once_its_retries_max_out(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_inline_step_fails_once_its_retries_max_out(ctx, mock_client, sleeps):
     calls = 0
 
     def flaky():
@@ -881,7 +905,7 @@ def test_inline_step_fails_once_its_retries_max_out(ctx, mock_client, sleeps):
         raise ConnectionError(f"timeout {calls - 1}")
 
     with pytest.raises(StepError, match="timeout 2"):
-        ctx.step("flaky", flaky, retry=Retry(max_retries=2, wait_duration_ms=100))
+        await ctx.step("flaky", flaky, retry=Retry(max_retries=2, wait_duration_ms=100))
 
     assert calls == 3
     assert sleeps.call_count == 2
@@ -921,18 +945,20 @@ def test_task_run_error_is_an_execution_error():
     )
 
 
-def test_inline_step_without_retry_runs_once(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_inline_step_without_retry_runs_once(ctx, mock_client, sleeps):
     def declined() -> None:
         raise ValueError("card declined")
 
     with pytest.raises(StepError):
-        ctx.step("declined", declined)
+        await ctx.step("declined", declined)
 
     assert [w["kind"] for w in requests(mock_client)] == ["start", "complete"]
     sleeps.assert_not_called()
 
 
-def test_inline_step_with_an_unencodable_result_is_not_retried(
+@pytest.mark.asyncio
+async def test_inline_step_with_an_unencodable_result_is_not_retried(
     ctx, mock_client, sleeps
 ):
     calls = 0
@@ -943,7 +969,9 @@ def test_inline_step_with_an_unencodable_result_is_not_retried(
         return object()
 
     with pytest.raises(StepError) as raised:
-        ctx.step("charge", charge, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step(
+            "charge", charge, retry=Retry(max_retries=3, wait_duration_ms=10)
+        )
     assert raised.value.error_name == "TypeError"
 
     assert calls == 1
@@ -953,7 +981,8 @@ def test_inline_step_with_an_unencodable_result_is_not_retried(
     sleeps.assert_not_called()
 
 
-def test_inline_step_gets_its_arguments_through_the_wire_encoding(ctx):
+@pytest.mark.asyncio
+async def test_inline_step_gets_its_arguments_through_the_wire_encoding(ctx):
     items = ["a"]
     received = []
 
@@ -961,12 +990,13 @@ def test_inline_step_gets_its_arguments_through_the_wire_encoding(ctx):
         values.append("b")
         received.append(pair)
 
-    ctx.step("mutate", mutate, items, (1, 2))
+    await ctx.step("mutate", mutate, items, (1, 2))
     assert items == ["a"]
     assert received == [[1, 2]]
 
 
-def test_ctx_call_inside_a_step_fails_without_retrying(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_ctx_call_inside_a_step_fails_without_retrying(ctx, mock_client, sleeps):
     calls = 0
     inner_calls = 0
 
@@ -974,40 +1004,45 @@ def test_ctx_call_inside_a_step_fails_without_retrying(ctx, mock_client, sleeps)
         nonlocal inner_calls
         inner_calls += 1
 
-    def nested() -> None:
+    async def nested() -> None:
         nonlocal calls
         calls += 1
-        ctx.step("inner", inner)
+        await ctx.step("inner", inner)
 
     with pytest.raises(
         FlowNestedStepError, match="can't be called within a step: step 'nested'"
     ) as raised:
-        ctx.step("nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step(
+            "nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10)
+        )
 
     assert calls == 1
     assert inner_calls == 0
-    assert ctx._in_flight is False
+    assert ctx._open_step is None
     assert ctx.run_failure is raised.value
     writes = requests(mock_client)
     assert [w["kind"] for w in writes] == ["start"]
     sleeps.assert_not_called()
 
 
-def test_a_step_that_replaces_a_terminal_error_fails_without_retrying(
+@pytest.mark.asyncio
+async def test_a_step_that_replaces_a_terminal_error_fails_without_retrying(
     ctx, mock_client, sleeps
 ):
     calls = 0
 
-    def nested() -> None:
+    async def nested() -> None:
         nonlocal calls
         calls += 1
         try:
-            ctx.step("inner", lambda: None)
+            await ctx.step("inner", lambda: None)
         except FlowNestedStepError:
             raise RuntimeError("wrapped") from None
 
     with pytest.raises(FlowNestedStepError, match="within a step") as raised:
-        ctx.step("nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step(
+            "nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10)
+        )
 
     assert calls == 1
     assert ctx.run_failure is raised.value
@@ -1016,27 +1051,31 @@ def test_a_step_that_replaces_a_terminal_error_fails_without_retrying(
     sleeps.assert_not_called()
 
 
-def test_ctx_call_inside_a_step_fails_the_run_even_if_the_step_catches_it(
+@pytest.mark.asyncio
+async def test_ctx_call_inside_a_step_fails_the_run_even_if_the_step_catches_it(
     ctx, mock_client, sleeps
 ):
-    def nested() -> str:
+    async def nested() -> str:
         try:
-            ctx.step("inner", lambda: None)
+            await ctx.step("inner", lambda: None)
         except FlowNestedStepError:
             return "caught"
         return "ran"
 
     with pytest.raises(FlowNestedStepError, match="within a step") as raised:
-        ctx.step("nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step(
+            "nested", nested, retry=Retry(max_retries=3, wait_duration_ms=10)
+        )
     assert ctx.run_failure is raised.value
     assert [w["kind"] for w in requests(mock_client)] == ["start"]
     sleeps.assert_not_called()
     with pytest.raises(FlowNestedStepError, match="within a step") as later:
-        ctx.step("after", lambda: None)
+        await ctx.step("after", lambda: None)
     assert later.value is raised.value
 
 
-def test_terminal_error_fails_without_retrying(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_terminal_error_fails_without_retrying(ctx, mock_client, sleeps):
     calls = 0
     fatal = TerminalFlowError("card declined")
 
@@ -1046,7 +1085,9 @@ def test_terminal_error_fails_without_retrying(ctx, mock_client, sleeps):
         raise fatal
 
     with pytest.raises(TerminalFlowError, match="card declined") as raised:
-        ctx.step("charge", charge, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step(
+            "charge", charge, retry=Retry(max_retries=3, wait_duration_ms=10)
+        )
 
     assert raised.value is fatal
     assert ctx.run_failure is fatal
@@ -1068,8 +1109,9 @@ async def test_caught_step_failure_succeeds(app, mock_client, sleeps, fn):
     assert callback.status is Status.SUCCESS
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("retries", [None, 0, 2])
-def test_caught_exhausted_step_runs_fallback_and_replays(
+async def test_caught_exhausted_step_runs_fallback_and_replays(
     ctx, mock_client, sleeps, retries
 ):
     calls = []
@@ -1088,17 +1130,17 @@ def test_caught_exhausted_step_runs_fallback_and_replays(
         else {"retry": Retry(max_retries=retries, wait_duration_ms=0)}
     )
 
-    def run(context):
+    async def run(context):
         with context:
             try:
-                context.step("declined", declined, **options)
+                await context.step("declined", declined, **options)
             except StepError as error:
                 assert error.step_name == "declined"
                 assert error.error_name == "ValueError"
-                return context.step("fallback", fallback)
+                return await context.step("fallback", fallback)
         pytest.fail("expected the failed step to raise")
 
-    assert run(ctx) == "recovered"
+    assert await run(ctx) == "recovered"
     assert calls == ["declined"] * ((retries or 0) + 1) + ["fallback"]
     assert ctx.run_failure is None
     history = [
@@ -1107,13 +1149,14 @@ def test_caught_exhausted_step_runs_fallback_and_replays(
     ]
     mock_client.reset_mock()
     calls.clear()
-    assert run(replay_ctx(mock_client, history)) == "recovered"
+    assert await run(replay_ctx(mock_client, history)) == "recovered"
     assert calls == []
     assert requests(mock_client) == []
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("encoding", ["input", "output"])
-def test_caught_encoding_failure_replays_without_reexecuting(
+async def test_caught_encoding_failure_replays_without_reexecuting(
     ctx, mock_client, encoding
 ):
     calls = []
@@ -1124,20 +1167,20 @@ def test_caught_encoding_failure_replays_without_reexecuting(
 
     args = (object(),) if encoding == "input" else ()
 
-    def run(context):
+    async def run(context):
         with context:
             with pytest.raises(StepError) as error:
-                context.step("invalid", invalid, *args)
+                await context.step("invalid", invalid, *args)
             assert error.value.error_name == "TypeError"
-            return context.step("fallback", lambda: "recovered")
+            return await context.step("fallback", lambda: "recovered")
 
-    assert run(ctx) == "recovered"
+    assert await run(ctx) == "recovered"
     assert calls == ([] if encoding == "input" else ["invalid"])
     # Replay the history this execution actually recorded, including its error.
     response = flow_input(history=ctx._journal._history)
     mock_client.reset_mock()
     calls.clear()
-    assert run(DurableFlowContext(mock_client, response)) == "recovered"
+    assert await run(DurableFlowContext(mock_client, response)) == "recovered"
     assert calls == []
     assert requests(mock_client) == []
 
@@ -1151,7 +1194,8 @@ def test_caught_encoding_failure_replays_without_reexecuting(
         "TerminalFlowError",
     ],
 )
-def test_user_step_error_names_are_catchable_on_first_run_and_replay(
+@pytest.mark.asyncio
+async def test_user_step_error_names_are_catchable_on_first_run_and_replay(
     ctx, mock_client, error_name
 ):
     error_type = type(error_name, (Exception,), {})
@@ -1159,23 +1203,26 @@ def test_user_step_error_names_are_catchable_on_first_run_and_replay(
     def fails():
         raise error_type("user failure")
 
-    def run(context, fn):
+    async def run(context, fn):
         with context:
             with pytest.raises(StepError) as error:
-                context.step("fails", fn)
+                await context.step("fails", fn)
             assert error.value.error_name == error_name
             assert context.run_failure is None
 
-    run(ctx, fails)
+    await run(ctx, fails)
     mock_client.reset_mock()
     replay = DurableFlowContext(mock_client, flow_input(history=ctx._journal._history))
-    run(replay, must_not_run)
+    await run(replay, must_not_run)
     assert requests(mock_client) == []
 
 
-def test_raising_a_caught_step_error_records_the_current_step(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_raising_a_caught_step_error_records_the_current_step(
+    ctx, mock_client, sleeps
+):
     with pytest.raises(StepError) as first:
-        ctx.step("first", out_of_retries)
+        await ctx.step("first", out_of_retries)
     original = first.value
     original_fields = vars(original).copy()
     calls = []
@@ -1186,7 +1233,9 @@ def test_raising_a_caught_step_error_records_the_current_step(ctx, mock_client, 
 
     mock_client.step_attempt.return_value = StepAttemptResponse(applied=True)
     with pytest.raises(StepError) as second:
-        ctx.step("second", raise_again, retry=Retry(max_retries=1, wait_duration_ms=0))
+        await ctx.step(
+            "second", raise_again, retry=Retry(max_retries=1, wait_duration_ms=0)
+        )
 
     assert calls == [True, True]
     assert vars(original) == original_fields
@@ -1207,19 +1256,21 @@ def test_raising_a_caught_step_error_records_the_current_step(ctx, mock_client, 
     assert writes[-1]["outcome"]["final_attempt"]["attempt"] == 1
     assert final_error(writes[-1])["message"] == str(original)
     assert ctx.run_failure is None
-    assert ctx.step("fallback", lambda: "fallback") == "fallback"
+    assert await ctx.step("fallback", lambda: "fallback") == "fallback"
 
 
-def test_replay_after_failed_step_ack_runs_caught_fallback(mock_client):
+@pytest.mark.asyncio
+async def test_replay_after_failed_step_ack_runs_caught_fallback(mock_client):
     history = [recorded_step(0, "declined", [], error=("ValueError", "card declined"))]
     with replay_ctx(mock_client, history) as context:
         with pytest.raises(StepError, match="card declined"):
-            context.step("declined", must_not_run)
-        assert context.step("fallback", lambda: "recovered") == "recovered"
+            await context.step("declined", must_not_run)
+        assert await context.step("fallback", lambda: "recovered") == "recovered"
     assert step_seqs(mock_client) == {1}
 
 
-def test_failed_write_stops_the_step(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_failed_write_stops_the_step(ctx, mock_client):
     lost = ServerError("record step failed to connect")
     mock_client.step_start.side_effect = lost
     ran = False
@@ -1229,7 +1280,7 @@ def test_failed_write_stops_the_step(ctx, mock_client):
         ran = True
 
     with pytest.raises(FlowUnreachableError) as raised:
-        ctx.step("charge", charge)
+        await ctx.step("charge", charge)
     assert raised.value.__cause__ is lost
     # The client already retried it, so the context doesn't again.
     assert mock_client.step_start.call_count == 1
@@ -1250,11 +1301,11 @@ def catch_all_flow(app, fn):
         later_ran.append(True)
 
     @app.flow
-    def wf(ctx) -> str:
+    async def wf(ctx) -> str:
         with contextlib.suppress(Exception):
-            ctx.step("first", fn, retry=Retry(max_retries=1, wait_duration_ms=0))
+            await ctx.step("first", fn, retry=Retry(max_retries=1, wait_duration_ms=0))
         with contextlib.suppress(Exception):
-            ctx.step("later", later)
+            await ctx.step("later", later)
         return "carried on"
 
     return later_ran
@@ -1301,6 +1352,16 @@ def step_seqs(mock_client):
         (
             succeeds,
             {
+                "step_start.side_effect": ClientError(
+                    "record step failed with status 409", status_code=409
+                )
+            },
+            FlowBadRequestError,
+            "status 409",
+        ),
+        (
+            succeeds,
+            {
                 "step_complete.side_effect": ClientError(
                     "record step failed with status 400"
                 )
@@ -1337,6 +1398,7 @@ def step_seqs(mock_client):
         "terminal-then-unreachable",
         "ordinary-then-unreachable",
         "rejected-write",
+        "conflict-without-code",
         "bad-request",
         "terminal-then-rejected",
         "ordinary-then-cancelled",
@@ -1487,7 +1549,7 @@ async def test_an_execution_error_raised_by_user_code_is_a_plain_failure(
 ):
     own = make_error()
 
-    def raises(ctx) -> None:
+    async def raises(ctx) -> None:
         raise own
 
     if is_workflow:
@@ -1511,9 +1573,9 @@ async def test_an_execution_error_raised_by_user_code_is_a_plain_failure(
 @pytest.mark.asyncio
 async def test_re_raised_step_failure_reports_an_ordinary_error(app, mock_client):
     @app.flow
-    def wf(ctx) -> None:
+    async def wf(ctx) -> None:
         try:
-            ctx.step("out_of_retries", out_of_retries)
+            await ctx.step("out_of_retries", out_of_retries)
         except StepError as e:
             raise e from None
 
@@ -1528,9 +1590,9 @@ async def test_re_raised_step_failure_reports_an_ordinary_error(app, mock_client
 @pytest.mark.asyncio
 async def test_a_ctx_call_inside_a_step_fails_the_run_without_a_retry(app, mock_client):
     @app.flow
-    def wf(ctx) -> str:
+    async def wf(ctx) -> str:
         try:
-            ctx.step("outer", lambda: ctx.step("terminal", terminal))
+            await ctx.step("outer", lambda: ctx.step("terminal", terminal))
         except FlowNestedStepError:
             return "caught"
         return "ran"
@@ -1568,8 +1630,9 @@ def test_flow_metadata_has_the_flow_run_id(mock_client):
     assert ctx.metadata == FlowRunMetadata(flow_run_id="frn-1")
 
 
-def test_retry_without_history_starts_from_the_first_step(ctx, mock_client):
-    assert ctx.step("first", lambda: "ran") == "ran"
+@pytest.mark.asyncio
+async def test_retry_without_history_starts_from_the_first_step(ctx, mock_client):
+    assert await ctx.step("first", lambda: "ran") == "ran"
     assert [
         (r["kind"], r.get("step_key", r.get("key"))["seq"])
         for r in requests(mock_client)
@@ -1633,7 +1696,8 @@ def must_not_run(*args):
     raise AssertionError("a finished step ran again")
 
 
-def test_finished_step_returns_its_recorded_output(mock_client):
+@pytest.mark.asyncio
+async def test_finished_step_returns_its_recorded_output(mock_client):
     ctx = replay_ctx(
         mock_client, [recorded_step(0, "charge", ["o-1"], output={"id": 1})]
     )
@@ -1641,20 +1705,21 @@ def test_finished_step_returns_its_recorded_output(mock_client):
     def charge(order_id):
         must_not_run()
 
-    assert ctx.step("charge", charge, "o-1") == {"id": 1}
+    assert await ctx.step("charge", charge, "o-1") == {"id": 1}
     assert requests(mock_client) == []
 
 
-def test_failed_step_fails_the_replay_with_the_same_error(mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_failed_step_fails_the_replay_with_the_same_error(mock_client, sleeps):
     def declined(order_id):
         raise ValueError("card declined")
 
     first_run = DurableFlowContext(mock_client, flow_input())
     with pytest.raises(StepError) as first:
-        first_run.step("declined", declined, "o-1")
+        await first_run.step("declined", declined, "o-1")
 
     with pytest.raises(StepError) as replayed:
-        replay_ctx(
+        await replay_ctx(
             mock_client,
             [
                 recorded_step(
@@ -1674,7 +1739,8 @@ def test_failed_step_fails_the_replay_with_the_same_error(mock_client, sleeps):
     ],
     ids=["finished", "open"],
 )
-def test_unencodable_replay_args_diverge_from_recorded_args(
+@pytest.mark.asyncio
+async def test_unencodable_replay_args_diverge_from_recorded_args(
     mock_client, recorded, failures
 ):
     ctx = replay_ctx(
@@ -1682,7 +1748,7 @@ def test_unencodable_replay_args_diverge_from_recorded_args(
     )
 
     with pytest.raises(DeterminismError) as raised:
-        ctx.step("charge", must_not_run, datetime(2026, 10, 20))
+        await ctx.step("charge", must_not_run, datetime(2026, 10, 20))
 
     assert raised.value.details.kind == DeterminismKind.INPUT_HASH
     assert requests(mock_client) == []
@@ -1697,7 +1763,8 @@ def test_unencodable_replay_args_diverge_from_recorded_args(
     ],
     ids=["encoding-failure", "divergence"],
 )
-def test_recorded_error_is_raised_at_its_step_without_trusting_its_name(
+@pytest.mark.asyncio
+async def test_recorded_error_is_raised_at_its_step_without_trusting_its_name(
     mock_client, error, has_input
 ):
     step = recorded_step(0, "charge", ["o-1"], error=error)
@@ -1707,7 +1774,7 @@ def test_recorded_error_is_raised_at_its_step_without_trusting_its_name(
     with replay_ctx(mock_client, [step]) as context:
         args = ("o-1",) if has_input else (datetime(2026, 10, 20),)
         with pytest.raises(StepError, match=error[1]) as raised:
-            context.step("charge", must_not_run, *args)
+            await context.step("charge", must_not_run, *args)
         assert context.run_failure is None
     assert raised.value.error_name == error[0]
     assert requests(mock_client) == []
@@ -1720,10 +1787,10 @@ async def test_executor_replays_failed_step_before_reporting_uncaught_error(
     ran = False
 
     @app.flow
-    def wf(ctx) -> None:
+    async def wf(ctx) -> None:
         nonlocal ran
         ran = True
-        ctx.step("charge", must_not_run, "o-1")
+        await ctx.step("charge", must_not_run, "o-1")
 
     response = replay_input(
         [recorded_step(0, "charge", ["o-1"], error=("ValueError", "card declined"))]
@@ -1750,7 +1817,8 @@ async def test_executor_replays_failed_step_before_reporting_uncaught_error(
         ("sleep", "charge", "charge", DeterminismKind.TYPE),
     ],
 )
-def test_cut_off_encoding_failure_still_checks_name_and_type(
+@pytest.mark.asyncio
+async def test_cut_off_encoding_failure_still_checks_name_and_type(
     mock_client, recorded_type, recorded_name, call_name, kind
 ):
     step = recorded_step(0, recorded_name, [], done=False, type=recorded_type)
@@ -1758,7 +1826,7 @@ def test_cut_off_encoding_failure_still_checks_name_and_type(
     ctx = replay_ctx(mock_client, [step])
 
     with pytest.raises(DeterminismError) as raised:
-        ctx.step(
+        await ctx.step(
             call_name,
             must_not_run,
             datetime(2026, 10, 20),
@@ -1769,18 +1837,19 @@ def test_cut_off_encoding_failure_still_checks_name_and_type(
     assert ctx.run_failure is raised.value
 
 
-def test_divergence_fails_without_closing_the_open_step(mock_client):
+@pytest.mark.asyncio
+async def test_divergence_fails_without_closing_the_open_step(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], done=False)])
     mock_client.step_complete.side_effect = ServerError("write was not acknowledged")
 
     with pytest.raises(DeterminismError) as raised:
-        ctx.step("charge", must_not_run, "o-2")
+        await ctx.step("charge", must_not_run, "o-2")
     assert raised.value.__cause__ is None
     assert ctx.run_failure is raised.value
     mock_client.step_complete.assert_not_called()
 
     with pytest.raises(DeterminismError) as later:
-        ctx.step("refund", must_not_run, "o-3")
+        await ctx.step("refund", must_not_run, "o-3")
     assert later.value is raised.value
 
 
@@ -1795,9 +1864,9 @@ async def test_unencodable_changed_input_is_a_sticky_determinism_failure(
         ran = True
 
     @app.flow
-    def wf(ctx, value):
+    async def wf(ctx, value):
         with contextlib.suppress(Exception):
-            ctx.step("effect", effect, value)
+            await ctx.step("effect", effect, value)
         return "carried on"
 
     response = replay_input([recorded_step(0, "effect", ["old"], output="done")])
@@ -1817,7 +1886,8 @@ async def test_unencodable_changed_input_is_a_sticky_determinism_failure(
     assert callback.determinism is raised.value.details
 
 
-def test_object_key_order_does_not_change_the_input(mock_client):
+@pytest.mark.asyncio
+async def test_object_key_order_does_not_change_the_input(mock_client):
     ctx = replay_ctx(
         mock_client, [recorded_step(0, "charge", [{"b": 1, "a": [1, 2]}], output="ok")]
     )
@@ -1825,10 +1895,11 @@ def test_object_key_order_does_not_change_the_input(mock_client):
     def charge(order):
         must_not_run()
 
-    assert ctx.step("charge", charge, {"a": (1, 2), "b": 1}) == "ok"
+    assert await ctx.step("charge", charge, {"a": (1, 2), "b": 1}) == "ok"
 
 
-def test_steps_after_the_history_run_normally(mock_client):
+@pytest.mark.asyncio
+async def test_steps_after_the_history_run_normally(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "first", [], output=1)])
 
     def first():
@@ -1837,8 +1908,8 @@ def test_steps_after_the_history_run_normally(mock_client):
     def second():
         return 2
 
-    assert ctx.step("first", first) == 1
-    assert ctx.step("second", second) == 2
+    assert await ctx.step("first", first) == 1
+    assert await ctx.step("second", second) == 2
     assert [
         (r["kind"], r.get("step_key", r.get("key"))["seq"])
         for r in requests(mock_client)
@@ -1848,8 +1919,9 @@ def test_steps_after_the_history_run_normally(mock_client):
     ]
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("recorded", [0, 25], ids=["first-run", "replay"])
-def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
+async def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
     ctx = replay_ctx(
         mock_client,
         [recorded_step(seq, "add", [seq], output=seq + 1) for seq in range(recorded)],
@@ -1862,7 +1934,7 @@ def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
         return n + 1
 
     with ctx:
-        assert [ctx.step("add", add, seq) for seq in range(total)] == list(
+        assert [await ctx.step("add", add, seq) for seq in range(total)] == list(
             range(1, total + 1)
         )
 
@@ -1878,7 +1950,8 @@ def test_history_keeps_only_a_window_of_past_steps(mock_client, recorded):
     ]
 
 
-def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
+@pytest.mark.asyncio
+async def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
     mock_client,
 ):
     ctx = replay_ctx(mock_client, [recorded_step(0, "effect", ["first"], output=1)])
@@ -1888,8 +1961,8 @@ def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
         calls.append(label)
         return 2
 
-    assert ctx.step("effect", effect, "first") == 1
-    assert ctx.step("effect", effect, "second") == 2
+    assert await ctx.step("effect", effect, "first") == 1
+    assert await ctx.step("effect", effect, "second") == 2
 
     assert calls == ["second"]
     assert [
@@ -1917,7 +1990,7 @@ def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
             DeterminismKind.INPUT_HASH,
         ),
         (
-            recorded_step(0, "charge", ["o-1"], type="sleep"),
+            recorded_step(0, "charge", ["o-1"], type="invoked"),
             "charge",
             ["o-1"],
             DeterminismKind.TYPE,
@@ -1930,7 +2003,8 @@ def test_same_function_at_distinct_seqs_skips_only_the_completed_call(
         ),
     ],
 )
-def test_a_diverging_call_is_a_determinism_error(
+@pytest.mark.asyncio
+async def test_a_diverging_call_is_a_determinism_error(
     mock_client, recorded, call_name, call_args, kind
 ):
     ctx = replay_ctx(mock_client, [recorded])
@@ -1939,7 +2013,7 @@ def test_a_diverging_call_is_a_determinism_error(
         must_not_run()
 
     with pytest.raises(DeterminismError) as raised:
-        ctx.step(call_name, step, *call_args)
+        await ctx.step(call_name, step, *call_args)
 
     details = raised.value.details
     assert (details.kind, details.step_key) == (kind, StepKey(seq=0))
@@ -1948,16 +2022,17 @@ def test_a_diverging_call_is_a_determinism_error(
     assert requests(mock_client) == []
 
 
-def test_a_determinism_error_cannot_be_caught(mock_client):
+@pytest.mark.asyncio
+async def test_a_determinism_error_cannot_be_caught(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], output=1)])
 
     def charge(order_id):
         return order_id
 
     with pytest.raises(DeterminismError):
-        ctx.step("charge", charge, "o-2")
+        await ctx.step("charge", charge, "o-2")
     with pytest.raises(DeterminismError):
-        ctx.step("charge", charge, "o-3")
+        await ctx.step("charge", charge, "o-3")
 
 
 @pytest.mark.asyncio
@@ -1966,9 +2041,9 @@ async def test_executor_fails_the_run_with_determinism_details(app, mock_client)
         return order_id
 
     @app.flow
-    def wf(ctx, order_id):
+    async def wf(ctx, order_id):
         with contextlib.suppress(DeterminismError):
-            ctx.step("charge", charge, order_id)
+            await ctx.step("charge", charge, order_id)
         return "carried on"
 
     response = replay_input([recorded_step(0, "charge", ["o-1"], output="o-1")])
@@ -2068,13 +2143,14 @@ async def test_limit_callback_carries_the_reason_and_limit(mocker):
     }
 
 
-def test_later_steps_fail_with_the_first_determinism_error(mock_client):
+@pytest.mark.asyncio
+async def test_later_steps_fail_with_the_first_determinism_error(mock_client):
     ctx = replay_ctx(mock_client, [recorded_step(0, "charge", ["o-1"], output=1)])
 
     with pytest.raises(DeterminismError) as first_error:
-        ctx.step("charge", must_not_run, "o-2")
+        await ctx.step("charge", must_not_run, "o-2")
     with pytest.raises(DeterminismError) as later_error:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
 
     assert later_error.value is first_error.value
     assert ctx._next_seq == 1
@@ -2085,9 +2161,9 @@ def test_later_steps_fail_with_the_first_determinism_error(mock_client):
 @pytest.mark.asyncio
 async def test_returning_before_history_is_consumed_fails(app, mock_client, consumed):
     @app.flow
-    def wf(ctx):
+    async def wf(ctx):
         if consumed:
-            ctx.step("first", must_not_run)
+            await ctx.step("first", must_not_run)
         return "done"
 
     response = replay_input(
@@ -2111,8 +2187,8 @@ async def test_returning_before_history_is_consumed_fails(app, mock_client, cons
 @pytest.mark.asyncio
 async def test_consuming_all_history_can_succeed(app, mock_client):
     @app.flow
-    def wf(ctx):
-        return ctx.step("first", must_not_run)
+    async def wf(ctx):
+        return await ctx.step("first", must_not_run)
 
     response = replay_input([recorded_step(0, "first", [], output=1)])
     assert (
@@ -2124,8 +2200,11 @@ async def test_consuming_all_history_can_succeed(app, mock_client):
     assert mock_client.post_callback.call_args.args[0].status == Status.SUCCESS
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("recorded_input", [None, ""])
-def test_missing_recorded_input_cannot_match_a_replay(mock_client, recorded_input):
+async def test_missing_recorded_input_cannot_match_a_replay(
+    mock_client, recorded_input
+):
     step = recorded_step(0, "charge", ["o-1"], output="old result")
     if recorded_input is None:
         del step["input"]
@@ -2134,10 +2213,10 @@ def test_missing_recorded_input_cannot_match_a_replay(mock_client, recorded_inpu
     ctx = replay_ctx(mock_client, [step])
 
     with pytest.raises(DeterminismError, match="missing recorded input") as raised:
-        ctx.step("charge", must_not_run, "o-2")
+        await ctx.step("charge", must_not_run, "o-2")
     assert raised.value.details.kind == DeterminismKind.INPUT_HASH
     with pytest.raises(DeterminismError):
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert requests(mock_client) == []
 
 
@@ -2146,7 +2225,8 @@ def test_missing_recorded_input_cannot_match_a_replay(mock_client, recorded_inpu
     [([], 1), ([0, 1], 2), ([1], 2)],
     ids=["cut-off-first-attempt", "after-failures", "after-a-gap"],
 )
-def test_open_step_resumes_after_its_recorded_attempts(
+@pytest.mark.asyncio
+async def test_open_step_resumes_after_its_recorded_attempts(
     mock_client, sleeps, recorded, resumed
 ):
     failures = [recorded_attempt(0, n) for n in recorded]
@@ -2163,7 +2243,7 @@ def test_open_step_resumes_after_its_recorded_attempts(
     mock_client.step_attempt.return_value = StepAttemptResponse(applied=True)
 
     assert (
-        ctx.step("flaky", flaky, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step("flaky", flaky, retry=Retry(max_retries=3, wait_duration_ms=10))
         == "ok"
     )
     assert [(r["kind"], r.get("attempt")) for r in requests(mock_client)] == [
@@ -2181,7 +2261,8 @@ def test_start_step_yields_the_attempt_a_replay_resumes_at(mock_client):
         assert recorded.step_key == step_ctx.step_key
 
 
-def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sleeps):
     def flaky():
         raise ConnectionError("timeout")
 
@@ -2196,7 +2277,7 @@ def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sleeps):
         mock_client.reset_mock()
         ctx = replay_ctx(mock_client, [step], failures)
         with pytest.raises(SystemExit):
-            ctx.step("flaky", flaky, retry=retry)
+            await ctx.step("flaky", flaky, retry=retry)
 
         (attempt,) = requests(mock_client)
         assert (attempt["kind"], attempt["attempt"]) == ("attempt", expected)
@@ -2206,13 +2287,16 @@ def test_each_replay_counts_on_from_the_attempts_before_it(mock_client, sleeps):
     mock_client.reset_mock()
     ctx = replay_ctx(mock_client, [step], failures)
     with pytest.raises(StepError):
-        ctx.step("flaky", flaky, retry=retry)
+        await ctx.step("flaky", flaky, retry=retry)
 
     (complete,) = requests(mock_client)
     assert complete["outcome"]["final_attempt"]["attempt"] == 3
 
 
-def test_open_step_past_its_retries_records_a_catchable_failure(mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_open_step_past_its_retries_records_a_catchable_failure(
+    mock_client, sleeps
+):
     ctx = replay_ctx(
         mock_client,
         [recorded_step(0, "flaky", [], done=False)],
@@ -2220,7 +2304,7 @@ def test_open_step_past_its_retries_records_a_catchable_failure(mock_client, sle
     )
 
     with pytest.raises(StepError, match="timeout"):
-        ctx.step("flaky", must_not_run)
+        await ctx.step("flaky", must_not_run)
     assert ctx.run_failure is None
     (complete,) = requests(mock_client)
     assert complete["outcome"]["final_attempt"]["attempt"] == 0
@@ -2228,10 +2312,11 @@ def test_open_step_past_its_retries_records_a_catchable_failure(mock_client, sle
     (step,) = ctx._journal._history.steps
     assert step.completed_at is not None
     sleeps.assert_not_called()
-    assert ctx.step("fallback", lambda: "recovered") == "recovered"
+    assert await ctx.step("fallback", lambda: "recovered") == "recovered"
 
 
-def test_interrupted_step_without_a_recorded_error_is_terminal(
+@pytest.mark.asyncio
+async def test_interrupted_step_without_a_recorded_error_is_terminal(
     mocker, mock_client, sleeps
 ):
     original_started_at = "2026-10-13T21:00:00Z"
@@ -2244,7 +2329,7 @@ def test_interrupted_step_without_a_recorded_error_is_terminal(
     mock_client.step_complete.return_value = StepCompleteResponse(applied=True)
 
     with pytest.raises(TerminalFlowError, match="past its 0 retries") as raised:
-        ctx.step("flaky", must_not_run)
+        await ctx.step("flaky", must_not_run)
     assert ctx.run_failure is raised.value
     (complete,) = requests(mock_client)
     final_attempt = complete["outcome"]["final_attempt"]
@@ -2256,17 +2341,18 @@ def test_interrupted_step_without_a_recorded_error_is_terminal(
     assert step.completed_at == replay_time
     sleeps.assert_not_called()
     with pytest.raises(TerminalFlowError) as later:
-        ctx.step("fallback", must_not_run)
+        await ctx.step("fallback", must_not_run)
     assert later.value is raised.value
 
 
-def test_interrupted_step_adopts_a_competing_success(mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_interrupted_step_adopts_a_competing_success(mock_client, sleeps):
     ctx = replay_ctx(mock_client, [recorded_step(0, "flaky", [], done=False)])
     mock_client.step_complete.return_value = StepCompleteResponse(
         applied=False, outcome=StepResult(output='"winner"')
     )
 
-    assert ctx.step("flaky", must_not_run) == "winner"
+    assert await ctx.step("flaky", must_not_run) == "winner"
     assert ctx.run_failure is None
     (step,) = ctx._journal._history.steps
     assert step.output == '"winner"'
@@ -2275,7 +2361,8 @@ def test_interrupted_step_adopts_a_competing_success(mock_client, sleeps):
     sleeps.assert_not_called()
 
 
-def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
     ctx = replay_ctx(mock_client, [recorded_step(0, "flaky", [], done=False)])
     error = WireStepError(name="ValueError", message="winner error")
     mock_client.step_complete.return_value = StepCompleteResponse(
@@ -2283,7 +2370,7 @@ def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
     )
 
     with pytest.raises(StepError, match="winner error"):
-        ctx.step("flaky", must_not_run)
+        await ctx.step("flaky", must_not_run)
     assert ctx.run_failure is None
     (step,) = ctx._journal._history.steps
     assert step.output is None
@@ -2291,10 +2378,11 @@ def test_interrupted_step_adopts_a_competing_failure(mock_client, sleeps):
     mock_client.step_complete.assert_called_once()
     sleeps.assert_not_called()
     mock_client.step_complete.return_value = StepCompleteResponse(applied=True)
-    assert ctx.step("fallback", lambda: "recovered") == "recovered"
+    assert await ctx.step("fallback", lambda: "recovered") == "recovered"
 
 
-def test_open_step_past_its_retries_stops_on_an_unacknowledged_failure(
+@pytest.mark.asyncio
+async def test_open_step_past_its_retries_stops_on_an_unacknowledged_failure(
     mock_client,
 ):
     ctx = replay_ctx(
@@ -2307,17 +2395,18 @@ def test_open_step_past_its_retries_stops_on_an_unacknowledged_failure(
     with pytest.raises(
         FlowUnreachableError, match="write was not acknowledged"
     ) as raised:
-        ctx.step("flaky", must_not_run)
+        await ctx.step("flaky", must_not_run)
     assert isinstance(raised.value.__cause__, ServerError)
     assert ctx.run_failure is raised.value
     mock_client.step_complete.assert_called_once()
 
     with pytest.raises(FlowUnreachableError) as later:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert later.value is raised.value
 
 
-def test_a_cancelled_close_out_overrides_the_run_failure(mock_client):
+@pytest.mark.asyncio
+async def test_a_cancelled_close_out_overrides_the_run_failure(mock_client):
     ctx = replay_ctx(
         mock_client,
         [recorded_step(0, "flaky", [], done=False)],
@@ -2330,20 +2419,22 @@ def test_a_cancelled_close_out_overrides_the_run_failure(mock_client):
     )
 
     with pytest.raises(FlowCancelledError) as raised:
-        ctx.step("flaky", must_not_run)
+        await ctx.step("flaky", must_not_run)
     assert ctx.run_failure is raised.value
 
     with pytest.raises(FlowCancelledError) as later:
-        ctx.step("later", must_not_run)
+        await ctx.step("later", must_not_run)
     assert later.value is raised.value
 
 
-def test_new_step_with_a_negative_retry_policy_runs(ctx):
+@pytest.mark.asyncio
+async def test_new_step_with_a_negative_retry_policy_runs(ctx):
     retry = Retry(max_retries=-1, wait_duration_ms=10)
-    assert ctx.step("charge", lambda: "ok", retry=retry) == "ok"
+    assert await ctx.step("charge", lambda: "ok", retry=retry) == "ok"
 
 
-def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
+@pytest.mark.asyncio
+async def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
     mock_client.step_attempt.return_value = StepAttemptResponse(applied=True)
     seen = []
 
@@ -2354,7 +2445,7 @@ def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
         return "ok"
 
     assert (
-        ctx.step("flaky", flaky, retry=Retry(max_retries=3, wait_duration_ms=10))
+        await ctx.step("flaky", flaky, retry=Retry(max_retries=3, wait_duration_ms=10))
         == "ok"
     )
 
@@ -2371,12 +2462,13 @@ def test_history_tracks_the_attempts_own_writes(ctx, mock_client, sleeps):
     ctx._journal._history.validate()
 
 
-def test_history_tracks_a_failed_step(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_history_tracks_a_failed_step(ctx, mock_client):
     def declined():
         raise ValueError("card declined")
 
     with pytest.raises(StepError):
-        ctx.step("declined", declined)
+        await ctx.step("declined", declined)
 
     (step,) = ctx._journal._history.steps
     assert step.error is not None
@@ -2384,13 +2476,14 @@ def test_history_tracks_a_failed_step(ctx, mock_client):
     assert step.completed_at is not None
 
 
-def test_history_records_a_write_before_it_is_sent(ctx, mock_client):
+@pytest.mark.asyncio
+async def test_history_records_a_write_before_it_is_sent(ctx, mock_client):
     recorded = []
     mock_client.step_start.side_effect = lambda request: recorded.append(
         list(ctx._journal._history.steps)
     )
 
-    ctx.step("charge", lambda: "ok")
+    await ctx.step("charge", lambda: "ok")
 
     ((started,),) = recorded
     assert (started.step_key, started.task_name, started.completed_at) == (
@@ -2400,8 +2493,11 @@ def test_history_records_a_write_before_it_is_sent(ctx, mock_client):
     )
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fails", [False, True], ids=["succeeds", "fails"])
-def test_resumed_step_never_completes_before_its_recorded_start(mock_client, fails):
+async def test_resumed_step_never_completes_before_its_recorded_start(
+    mock_client, fails
+):
     # The step started on a worker whose clock is ahead of this one.
     started_at = "2999-01-01T00:00:00Z"
     ctx = replay_ctx(
@@ -2416,7 +2512,7 @@ def test_resumed_step_never_completes_before_its_recorded_start(mock_client, fai
 
     retry = Retry(max_retries=1, wait_duration_ms=10)
     with contextlib.suppress(StepError):
-        ctx.step("charge", charge, retry=retry)
+        await ctx.step("charge", charge, retry=retry)
 
     (complete,) = requests(mock_client)
     completed_at = parse_time(complete["outcome"]["completed_at"])
@@ -2427,7 +2523,8 @@ def test_resumed_step_never_completes_before_its_recorded_start(mock_client, fai
     assert ctx._journal._history.steps[0].completed_at == completed_at
 
 
-def test_exhausted_replay_completes_the_actual_last_attempt(mock_client):
+@pytest.mark.asyncio
+async def test_exhausted_replay_completes_the_actual_last_attempt(mock_client):
     final = recorded_attempt(0, 2)
     final["started_at"] = "2026-10-13T21:00:00.200Z"
     final["ended_at"] = "2026-10-13T21:00:00.400Z"
@@ -2436,7 +2533,7 @@ def test_exhausted_replay_completes_the_actual_last_attempt(mock_client):
         mock_client, [recorded_step(0, "flaky", [], done=False)], [final]
     )
     with pytest.raises(StepError, match="timeout"):
-        context.step(
+        await context.step(
             "flaky", must_not_run, retry=Retry(max_retries=2, wait_duration_ms=0)
         )
     (complete,) = requests(mock_client)
@@ -2449,3 +2546,406 @@ def test_exhausted_replay_completes_the_actual_last_attempt(mock_client):
         final["ended_at"]
     )
     assert final_error(complete) == final["error"]
+
+
+# Sleep
+
+
+def fail_at(mock_client, where, error):
+    """Fail the sleep's start, or its wait once the start leaves it open."""
+    mock_client.step_sleep.return_value = None
+    getattr(mock_client, where).side_effect = error
+
+
+def sleep_requests(mock_client):
+    return [
+        args[0].to_dict()
+        for name, args, _ in mock_client.method_calls
+        if name == "step_sleep"
+    ]
+
+
+def recorded_sleep(seq, duration_ms, *, done=True):
+    step = {
+        "step_key": {"seq": seq},
+        "type": "sleep",
+        "workflow_attempt": 0,
+        "input": encoded(duration_ms),
+        "wake_at": "2026-10-13T21:01:00Z",
+        "started_at": "2026-10-13T21:00:00Z",
+    }
+    if done:
+        step["completed_at"] = "2026-10-13T21:01:01Z"
+    return step
+
+
+def wake_every_sleep(mock_client):
+    """/wait answers every target as finished."""
+    mock_client.wait.side_effect = lambda targets: WaitResult(
+        action="proceed", finished=tuple(FinishedStep(step_key=k) for k in targets)
+    )
+
+
+@pytest.mark.asyncio
+async def test_sleep_takes_the_next_seq_and_posts_its_duration(ctx, mock_client):
+    wake_every_sleep(mock_client)
+
+    assert await ctx.step("charge", succeeds) == "ok"
+    assert await ctx.sleep(timedelta(minutes=1, milliseconds=5)) is None
+    assert await ctx.step("receipt", succeeds) == "ok"
+
+    assert sleep_requests(mock_client) == [
+        {"step_key": {"seq": 1, "sub_key": ""}, "duration_ms": 60_005}
+    ]
+    assert step_seqs(mock_client) == {0, 2}
+
+
+@pytest.mark.asyncio
+@pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
+async def test_an_unawaited_sleep_records_no_step(ctx, mock_client):
+    ctx.sleep("1m")
+
+    assert await ctx.step("charge", succeeds) == "ok"
+    assert sleep_requests(mock_client) == []
+    assert step_seqs(mock_client) == {0}
+
+
+@pytest.mark.asyncio
+async def test_sleep_rejects_an_invalid_duration_before_posting(ctx, mock_client):
+    with pytest.raises(ValueError, match="at least 5 seconds"):
+        await ctx.sleep("4s")
+    assert sleep_requests(mock_client) == []
+    assert ctx._next_seq == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("duration", ["90m", timedelta(minutes=90)])
+async def test_a_string_and_a_timedelta_of_the_same_length_replay_the_same_sleep(
+    mock_client, duration
+):
+    ctx = replay_ctx(mock_client, [recorded_sleep(0, 5_400_000)])
+
+    assert await ctx.sleep(duration) is None
+    assert sleep_requests(mock_client) == []
+
+
+def suspend_at_wait(mock_client):
+    mock_client.step_sleep.return_value = None
+    mock_client.wait.return_value = WaitResult(action="suspending")
+
+
+@pytest.mark.asyncio
+async def test_sleep_waits_on_an_open_sleep_by_its_step_key(ctx, mock_client):
+    mock_client.step_sleep.return_value = None
+    mock_client.wait.return_value = WaitResult(
+        action="proceed", finished=(FinishedStep(step_key=StepKey(seq=1)),)
+    )
+    assert await ctx.step("charge", succeeds) == "ok"
+
+    assert await ctx.sleep(timedelta(days=2)) is None
+    mock_client.wait.assert_called_once_with([StepKey(seq=1)])
+
+
+@pytest.mark.parametrize(
+    "later_call",
+    [
+        lambda ctx: ctx.step("receipt", must_not_run),
+        lambda ctx: ctx.sleep(timedelta(days=2)),
+    ],
+    ids=["step", "sleep"],
+)
+@pytest.mark.asyncio
+async def test_later_ctx_calls_raise_the_original_suspension(
+    ctx, mock_client, later_call
+):
+    suspend_at_wait(mock_client)
+    with pytest.raises(FlowSuspended) as first:
+        await ctx.sleep(timedelta(days=2))
+
+    # Even if the flow caught the first.
+    with pytest.raises(FlowSuspended) as later:
+        await later_call(ctx)
+    # The traceback still points at the wait that suspended.
+    assert later.value is first.value
+    assert requests(mock_client) == []
+    assert len(sleep_requests(mock_client)) == 1
+    assert mock_client.wait.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_an_open_sleep_suspends_at_its_wait(ctx, mock_client):
+    suspend_at_wait(mock_client)
+
+    with pytest.raises(FlowSuspended):
+        await ctx.sleep(timedelta(days=2))
+    mock_client.wait.assert_called_once_with([StepKey(seq=0)])
+
+
+@pytest.mark.asyncio
+async def test_a_flow_cannot_catch_a_suspension_as_an_exception(ctx, mock_client):
+    suspend_at_wait(mock_client)
+
+    with pytest.raises(FlowSuspended):
+        try:
+            await ctx.sleep(timedelta(days=2))
+        except Exception:
+            pytest.fail("a suspension is not an Exception")
+
+
+@pytest.mark.parametrize("catch", [False, True])
+@pytest.mark.asyncio
+async def test_a_suspended_flow_ends_without_a_callback(app, mock_client, catch):
+    suspend_at_wait(mock_client)
+    later = []
+
+    @app.flow
+    async def wf(ctx) -> str:
+        try:
+            await ctx.sleep(timedelta(days=2))
+        except BaseException:
+            if not catch:
+                raise
+        with contextlib.suppress(BaseException):
+            await ctx.step("later", lambda: later.append(True))
+        return "done"
+
+    with pytest.raises(FlowSuspended):
+        await execute_flow(app, mock_client)
+    assert later == []
+    mock_client.post_callback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_runner_waits_to_be_stopped_after_a_suspension(mocker):
+    execute = mocker.patch.object(TaskExecutor, "execute", side_effect=FlowSuspended)
+    mocker.patch.object(UDSClient, "get_input", return_value=flow_input())
+    wait = mocker.patch(
+        "render.workflows.runner._wait_to_be_stopped", new_callable=mocker.AsyncMock
+    )
+
+    await run_async("unused.sock")
+
+    execute.assert_awaited_once()
+    wait.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [
+        ServerError("sleep failed with status 503"),
+        SdkTimeoutError("sleep timed out"),
+        RateLimitError("sleep failed with status 429"),
+    ],
+    ids=["unavailable", "timeout", "rate-limited"],
+)
+@pytest.mark.parametrize("where", ["step_sleep", "wait"])
+@pytest.mark.asyncio
+async def test_an_unreachable_sleep_ends_the_attempt_with_a_system_error(
+    app, mock_client, lost, where
+):
+    """The client has already retried by the time the error reaches the
+    flow."""
+    fail_at(mock_client, where, lost)
+    later_ran = []
+
+    @app.flow
+    async def wf(ctx) -> str:
+        with contextlib.suppress(Exception):
+            await ctx.sleep(timedelta(hours=1))
+        await ctx.step("later", lambda: later_ran.append(True))
+        return "carried on"
+
+    with pytest.raises(FlowUnreachableError) as raised:
+        await execute_flow(app, mock_client)
+
+    assert raised.value.__cause__ is lost
+    assert not later_ran
+    assert requests(mock_client) == []
+    callback = mock_client.post_callback.await_args.args[0]
+    assert callback.status == Status.ERROR
+    assert callback.reason == TaskErrorReason.SYSTEM
+    assert callback.error == str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "rejected, error, reason",
+    [
+        (
+            ClientError(
+                "sleep failed with status 400",
+                status_code=400,
+            ),
+            FlowBadRequestError,
+            (None, None, None),
+        ),
+        (
+            ClientError(
+                "sleep failed with status 422",
+                status_code=422,
+                json_body={
+                    "code": TaskErrorReason.WORKFLOW_STEP_LIMIT_EXCEEDED.value,
+                    "limit": 10,
+                    "value": 11,
+                },
+            ),
+            FlowLimitError,
+            (TaskErrorReason.WORKFLOW_STEP_LIMIT_EXCEEDED, 10, 11),
+        ),
+    ],
+    ids=["rejected", "limit"],
+)
+@pytest.mark.parametrize("where", ["step_sleep", "wait"])
+@pytest.mark.asyncio
+async def test_a_rejected_sleep_fails_the_run(
+    app, mock_client, rejected, error, reason, where
+):
+    fail_at(mock_client, where, rejected)
+
+    @app.flow
+    async def wf(ctx) -> None:
+        with contextlib.suppress(Exception):
+            await ctx.sleep(timedelta(seconds=10))
+
+    with pytest.raises(error):
+        await execute_flow(app, mock_client)
+    callback = mock_client.post_callback.await_args.args[0]
+    assert callback.status == Status.ERROR
+    assert (callback.reason, callback.limit, callback.value) == reason
+
+
+@pytest.mark.parametrize("where", ["step_sleep", "wait"])
+@pytest.mark.asyncio
+async def test_a_cancelled_run_stops_a_sleep_without_a_callback(
+    app, mock_client, where
+):
+    fail_at(
+        mock_client,
+        where,
+        ClientError(
+            "sleep failed with status 409",
+            status_code=409,
+            json_body={"code": "run_cancelled"},
+        ),
+    )
+
+    @app.flow
+    async def wf(ctx) -> None:
+        with contextlib.suppress(Exception):
+            await ctx.sleep(timedelta(hours=1))
+
+    with pytest.raises(FlowCancelledError):
+        await execute_flow(app, mock_client)
+    mock_client.post_callback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_finished_sleep_returns_without_posting_on_replay(mock_client):
+    ctx = replay_ctx(
+        mock_client,
+        [recorded_step(0, "charge", [], output=1), recorded_sleep(1, 172_800_000)],
+    )
+
+    assert await ctx.step("charge", must_not_run) == 1
+    assert await ctx.sleep(timedelta(days=2)) is None
+    assert sleep_requests(mock_client) == []
+
+
+@pytest.mark.asyncio
+async def test_open_sleep_posts_again_on_replay(mock_client):
+    wake_every_sleep(mock_client)
+    ctx = replay_ctx(mock_client, [recorded_sleep(0, 60_000, done=False)])
+
+    assert await ctx.sleep(timedelta(minutes=1)) is None
+
+    assert sleep_requests(mock_client) == [
+        {"step_key": {"seq": 0, "sub_key": ""}, "duration_ms": 60_000}
+    ]
+
+
+@pytest.mark.parametrize(
+    "recorded, kind, expected",
+    [
+        (recorded_sleep(0, 60_000), DeterminismKind.INPUT_HASH, "sleep(60000ms)"),
+        (
+            {**recorded_sleep(0, 60_000), "input": None},
+            DeterminismKind.INPUT_HASH,
+            "sleep(<missing recorded input>ms)",
+        ),
+        (
+            recorded_step(0, "charge", ["o-1"], output=1),
+            DeterminismKind.TYPE,
+            'inline charge("o-1")',
+        ),
+        (
+            {**recorded_sleep(0, 60_000), "type": "signal"},
+            DeterminismKind.UNKNOWN_TYPE,
+            "unknown (60000)",
+        ),
+    ],
+    ids=["duration", "missing-input", "inline", "unknown"],
+)
+@pytest.mark.asyncio
+async def test_a_diverging_sleep_is_a_determinism_error(
+    mock_client, recorded, kind, expected
+):
+    ctx = replay_ctx(mock_client, [recorded])
+
+    with pytest.raises(DeterminismError) as raised:
+        await ctx.sleep(timedelta(minutes=2))
+
+    details = raised.value.details
+    assert (details.kind, details.step_key) == (kind, StepKey(seq=0))
+    assert (details.expected, details.actual) == (expected, "sleep(120000ms)")
+    assert sleep_requests(mock_client) == []
+    # It fails the run even if the flow catches it.
+    with pytest.raises(DeterminismError):
+        await ctx.step("later", must_not_run)
+
+
+@pytest.mark.asyncio
+async def test_a_step_where_history_recorded_a_sleep_is_a_determinism_error(
+    mock_client,
+):
+    ctx = replay_ctx(mock_client, [recorded_sleep(0, 60_000)])
+
+    with pytest.raises(DeterminismError) as raised:
+        await ctx.step("charge", must_not_run, "o-1")
+
+    details = raised.value.details
+    assert details.kind == DeterminismKind.TYPE
+    assert (details.expected, details.actual) == (
+        "sleep(60000ms)",
+        'inline charge("o-1")',
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_sleep_inside_a_step_fails_the_run(ctx, mock_client):
+    async def step():
+        await ctx.sleep(timedelta(seconds=10))
+
+    with pytest.raises(
+        FlowNestedStepError, match="ctx methods can't be called within a step"
+    ):
+        await ctx.step("outer", step)
+    assert sleep_requests(mock_client) == []
+
+
+@pytest.mark.asyncio
+async def test_a_wait_answer_that_breaks_the_contract_is_a_system_error(
+    app, mock_client
+):
+    broken = ResponseParseError("wait failed to parse response: not an object: 7")
+    fail_at(mock_client, "wait", broken)
+
+    @app.flow
+    async def wf(ctx) -> None:
+        await ctx.sleep(timedelta(hours=1))
+
+    with pytest.raises(FlowUnreachableError) as raised:
+        await execute_flow(app, mock_client)
+
+    assert raised.value.__cause__ is broken
+    callback = mock_client.post_callback.await_args.args[0]
+    assert callback.status == Status.ERROR
+    assert callback.reason == TaskErrorReason.SYSTEM

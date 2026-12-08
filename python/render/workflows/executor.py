@@ -1,9 +1,9 @@
 """Task executor for running tasks."""
 
+import asyncio
 import inspect
 import logging
 from collections.abc import Callable
-from contextlib import nullcontext
 from typing import Any
 
 from render.client.errors import (
@@ -65,19 +65,20 @@ class TaskExecutor:
         ctx: TaskContext | FlowContext,
         input_data: list[Any] | dict[str, Any],
     ) -> TaskResult:
-        # The context is always the first argument; the wire input holds the rest.
         try:
-            # A flow's error passes through its context, which checks the
-            # run against its history on the way out.
-            with ctx if isinstance(ctx, DurableFlowContext) else nullcontext():
-                # Determine how to call the function based on input type
-                if isinstance(input_data, dict):
-                    # Named parameters: pass as keyword arguments
-                    result = func(ctx, **input_data)
-                else:
-                    # Positional parameters: unpack list
-                    result = func(ctx, *input_data)
-
+            if isinstance(ctx, DurableFlowContext):
+                # A flow runs on an event loop of its own in a worker thread,
+                # so it never shares this loop, which serves the socket and
+                # cancellation.
+                try:
+                    result = await asyncio.to_thread(_run_flow, func, ctx, input_data)
+                except asyncio.CancelledError:
+                    # The thread can't be interrupted, so the flow stops at
+                    # its next ctx call.
+                    ctx._cancel_steps()
+                    raise
+            else:
+                result = _call_with_input(func, ctx, input_data)
                 if inspect.isawaitable(result):
                     result = await result
 
@@ -102,7 +103,11 @@ class TaskExecutor:
         *,
         input_response: InputResponse | None = None,
     ) -> Any:
-        """Execute a task by name with the given input."""
+        """Execute a task by name with the given input.
+
+        Raises FlowSuspended, without sending a callback, when renderd
+        suspends a flow attempt.
+        """
         logger.debug(f"Starting execution of task: {task_name}")
 
         try:
@@ -140,3 +145,25 @@ class TaskExecutor:
         """Send a success callback to the server."""
         success_callback = CallbackRequest(status=Status.SUCCESS, result=result)
         await self.client.post_callback(success_callback)
+
+
+def _run_flow(
+    func: Callable[..., Any],
+    ctx: DurableFlowContext,
+    input_data: list[Any] | dict[str, Any],
+) -> Any:
+    # A flow's error passes through its context, which checks the run
+    # against its history on the way out. The runner closes first, so tasks
+    # the flow left running stop before that check.
+    with ctx, asyncio.Runner() as runner:
+        return runner.run(_call_with_input(func, ctx, input_data))
+
+
+def _call_with_input(
+    func: Callable[..., Any],
+    ctx: TaskContext | FlowContext,
+    input_data: list[Any] | dict[str, Any],
+) -> Any:
+    if isinstance(input_data, dict):
+        return func(ctx, **input_data)
+    return func(ctx, *input_data)

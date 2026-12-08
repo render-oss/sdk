@@ -11,7 +11,10 @@ _DESCRIPTION_LIMIT = 500
 
 
 def args_divergence(
-    recorded: StepRecord, name: str, encoded_args: str
+    recorded: StepRecord,
+    name: str,
+    encoded_args: str,
+    call_type: StepType = StepType.INLINE,
 ) -> DeterminismDetails | None:
     """How this call diverges from its recorded step, if it does."""
     actual_args = _canonical(encoded_args)
@@ -21,7 +24,7 @@ def args_divergence(
         _canonical(recorded_input) if recorded_input else "[<missing recorded input>]"
     )
 
-    kind = _type_divergence(recorded.type_)
+    kind = _type_divergence(recorded.type_, call_type)
     # Both sides are canonical JSON, so equal args compare equal as strings.
     if kind is None and (
         not recorded_input or (name, actual_args) != (recorded_name, recorded_args)
@@ -33,8 +36,8 @@ def args_divergence(
         step_key=recorded.step_key,
         kind=kind,
         workflow_attempt=recorded.workflow_attempt,
-        expected=_describe(recorded.type_, recorded_name, recorded_args),
-        actual=_describe(StepType.INLINE, name, actual_args),
+        expected=_describe_recorded(recorded),
+        actual=_describe(call_type, name, actual_args),
     )
 
 
@@ -55,32 +58,67 @@ def encoding_failure_divergence(
     ):
         return None
 
-    recorded_args = (
-        _canonical(recorded_input) if recorded_input else "[<missing recorded input>]"
-    )
     return DeterminismDetails(
         step_key=recorded.step_key,
         kind=_type_divergence(recorded.type_) or DeterminismKind.INPUT_HASH,
         workflow_attempt=recorded.workflow_attempt,
-        expected=_describe(recorded.type_, recorded_name, recorded_args),
+        expected=_describe_recorded(recorded),
         actual=f"inline {name}(<input could not be encoded>)",
     )
 
 
-def _type_divergence(recorded_type: StepType) -> DeterminismKind | None:
-    """How an inline step diverges from a recorded step of this type, if it does."""
-    match recorded_type:
-        case StepType.INLINE:
+def sleep_divergence(
+    recorded: StepRecord, duration_ms: int
+) -> DeterminismDetails | None:
+    kind = _type_divergence(recorded.type_, StepType.SLEEP)
+    if kind is None:
+        if recorded.input_ and json.loads(recorded.input_) == duration_ms:
             return None
-        case StepType.UNKNOWN:
-            return DeterminismKind.UNKNOWN_TYPE
-        case _:
-            return DeterminismKind.TYPE
+        kind = DeterminismKind.INPUT_HASH
+    return DeterminismDetails(
+        step_key=recorded.step_key,
+        kind=kind,
+        workflow_attempt=recorded.workflow_attempt,
+        expected=_describe_recorded(recorded),
+        actual=_describe_sleep(str(duration_ms)),
+    )
+
+
+def _type_divergence(
+    recorded_type: StepType, call_type: StepType = StepType.INLINE
+) -> DeterminismKind | None:
+    if recorded_type is call_type:
+        return None
+    if recorded_type is StepType.UNKNOWN:
+        return DeterminismKind.UNKNOWN_TYPE
+    return DeterminismKind.TYPE
 
 
 def _canonical(encoded: str) -> str:
     """The encoded JSON with object keys sorted at every level."""
     return json.dumps(json.loads(encoded), sort_keys=True, separators=(",", ":"))
+
+
+def _describe_recorded(recorded: StepRecord) -> str:
+    if recorded.type_ is StepType.SLEEP:
+        # A sleep's input is its duration, not an argument list.
+        duration = (
+            _canonical(recorded.input_)
+            if recorded.input_
+            else "<missing recorded input>"
+        )
+        return _describe_sleep(duration)
+    args = (
+        _canonical(recorded.input_) if recorded.input_ else "[<missing recorded input>]"
+    )
+    # _describe unwraps an argument list. Another type's input may not be one.
+    if not args.startswith("["):
+        args = f"[{args}]"
+    return _describe(recorded.type_, recorded.task_name or "", args)
+
+
+def _describe_sleep(duration_ms: str) -> str:
+    return f"sleep({duration_ms}ms)"
 
 
 def _describe(step_type: StepType, name: str, canonical_args: str) -> str:

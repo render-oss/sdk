@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from render.client.errors import (
     ClientError,
@@ -15,12 +15,14 @@ from render.client.errors import (
     FlowLimitError,
     FlowUnreachableError,
     RateLimitError,
+    ResponseParseError,
     ServerError,
     TerminalFlowError,
 )
 from render.client.errors import TimeoutError as SdkTimeoutError
 from render.workflows._models.history import STEP_HISTORY_WINDOW, History
 from render.workflows._models.step import (
+    SleepRequest,
     StepAttemptRecord,
     StepAttemptRequest,
     StepCompleteRequest,
@@ -32,7 +34,10 @@ from render.workflows._models.step import (
     StepResult,
     StepStartRequest,
     StepSuccess,
+    StepType,
 )
+from render.workflows._models.subtask import RunSubtaskRequest
+from render.workflows._models.wait import WaitResult
 from render.workflows._models.wire import UNSET
 from render.workflows._utils import clock, serializers
 
@@ -40,18 +45,29 @@ if TYPE_CHECKING:
     from render.workflows.client import UDSClient
     from render.workflows.durable_context import StepContext
 
+_R = TypeVar("_R")
 
-class RunFailure:
-    """The error that stops an attempt: a divergence from history or a step
-    write the SDK server didn't take. Its type says how the attempt ends.
-    It's kept, not just raised, so it stops the attempt even if the flow
-    catches it: the next step raises it again, and so
-    does the context on exit.
+
+class FlowSuspended(BaseException):
+    """renderd is suspending the flow attempt and will stop the process.
+
+    A BaseException, so ``except Exception`` in a flow doesn't catch it.
     """
 
-    error: ExecutionError | None = None
 
-    def stop(self, error: ExecutionError) -> ExecutionError:
+class RunFailure:
+    """What stops an attempt: a divergence from history, a step write the
+    SDK server didn't take, or a suspension. Its type says how the attempt
+    ends. It's kept, not just raised, so it stops the attempt even if the
+    flow catches it: the next ctx call raises it again, and so does the
+    context on exit.
+    """
+
+    error: ExecutionError | FlowSuspended | None = None
+
+    def stop(
+        self, error: ExecutionError | FlowSuspended
+    ) -> ExecutionError | FlowSuspended:
         """Stop the attempt, returning the error to raise. An error replaces
         an earlier one only if it ranks higher in
         _RUN_FAILURE_ERROR_PRIORITY; otherwise the first error wins."""
@@ -66,10 +82,13 @@ class RunFailure:
             raise self.error
 
 
-_RUN_FAILURE_ERROR_PRIORITY: tuple[type[ExecutionError], ...] = (
+_RUN_FAILURE_ERROR_PRIORITY: tuple[type[BaseException], ...] = (
     # The user cancelled the run, and reporting any failure would overwrite
     # that.
     FlowCancelledError,
+    # The attempt ends without a callback and replays later, so nothing it
+    # did after suspending is reported.
+    FlowSuspended,
     # Retrying won't fix the run, so it outranks a lost write the next
     # attempt could redo.
     TerminalFlowError,
@@ -78,7 +97,7 @@ _RUN_FAILURE_ERROR_PRIORITY: tuple[type[ExecutionError], ...] = (
 last."""
 
 
-def _run_failure_error_rank(error: ExecutionError) -> int:
+def _run_failure_error_rank(error: ExecutionError | FlowSuspended) -> int:
     for rank, cls in enumerate(_RUN_FAILURE_ERROR_PRIORITY):
         if isinstance(error, cls):
             return rank
@@ -203,7 +222,7 @@ class StepJournal:
     def complete(self, step_ctx: StepContext, output: str) -> StepResult | None:
         """Complete the step with its encoded output. Returns the outcome
         already recorded if this one lost, such as after a partition."""
-        completed_at = self._completed_at(step_ctx)
+        completed_at = self._completed_at(step_ctx.step_key)
         self._history.record_complete(
             step_ctx.step_key,
             completed_at=completed_at,
@@ -234,7 +253,7 @@ class StepJournal:
             workflow_attempt=workflow_attempt,
             error=error,
             started_at=started_at,
-            ended_at=self._completed_at(step_ctx),
+            ended_at=self._completed_at(step_ctx.step_key),
         )
 
     def finish_attempt(self, attempt: StepAttemptRecord) -> StepResult | None:
@@ -281,9 +300,58 @@ class StepJournal:
         )
         return outcome
 
-    def _send(self, write: Callable[[], object]) -> object:
+    def sleep(self, step_ctx: StepContext, duration_ms: int) -> None:
+        """Start a sleep, or post an open one again. renderd keeps the wake
+        time it recorded first."""
+        # renderd records the duration as the sleep's input.
+        self._history.record_start(
+            step_ctx.step_key,
+            started_at=clock.now(),
+            encoded_input=serializers.encode(duration_ms),
+            type_=StepType.SLEEP,
+        )
+        self._send(
+            lambda: self._client.step_sleep(
+                SleepRequest(step_key=step_ctx.step_key, duration_ms=duration_ms)
+            )
+        )
+
+    def invoke(self, step_ctx: StepContext, encoded_args: str) -> None:
+        self._history.record_start(
+            step_ctx.step_key,
+            task_name=step_ctx.name,
+            started_at=clock.now(),
+            encoded_input=encoded_args,
+            type_=StepType.INVOKED,
+        )
+        request = RunSubtaskRequest(
+            task_name=step_ctx.name,
+            input_=serializers.to_wire(encoded_args),
+            step_key=step_ctx.step_key,
+        )
+        self._send(
+            lambda: self._client.run_flow_subtask(request), conflict_cancels=True
+        )
+
+    def wait(self, targets: list[StepKey]) -> WaitResult:
+        """Wait on open steps and record each one renderd answers as
+        complete."""
+        result = self._send(lambda: self._client.wait(targets))
+        for finished in result.finished:
+            if self._history.step(finished.step_key) is None:
+                continue
+            self._history.record_complete(
+                finished.step_key,
+                completed_at=self._completed_at(finished.step_key),
+                output=finished.output,
+                error=finished.error,
+            )
+        return result
+
+    def _send(self, write: Callable[[], _R], *, conflict_cancels: bool = False) -> _R:
         """Send a step write, failing the run if the SDK server doesn't take
-        it."""
+        it. With conflict_cancels, a 409 with no code stops the attempt as
+        canceled."""
         try:
             return write()
         except Exception as e:
@@ -291,7 +359,13 @@ class StepJournal:
                 case ServerError() | SdkTimeoutError() | RateLimitError():
                     # Still failing after the client's own retries.
                     error: ExecutionError = FlowUnreachableError(str(e))
+                case ResponseParseError():
+                    # renderd answered in a shape the SDK can't read. Fails
+                    # the run as a system error, as lost contact does.
+                    error = FlowUnreachableError(str(e))
                 case ClientError(code="run_cancelled"):
+                    error = FlowCancelledError(str(e))
+                case ClientError(status_code=409, code=None) if conflict_cancels:
                     error = FlowCancelledError(str(e))
                 case ClientError(status_code=422):
                     # The API's LimitError: a flow limit the write
@@ -306,17 +380,17 @@ class StepJournal:
                 case ClientError():
                     error = FlowBadRequestError(str(e), code=e.code)
                 case _:
-                    # E.g. a response the client can't parse.
+                    # An error the client doesn't translate, e.g. an SDK bug.
                     error = ExecutionError(str(e), type="flow")
             raise self._failure.stop(error) from e
 
-    def _completed_at(self, step_ctx: StepContext) -> datetime:
+    def _completed_at(self, step_key: StepKey) -> datetime:
         """When the step completes: now, but never before it started."""
         now = clock.now()
         # A resumed step's start came from an earlier worker's clock, which can
         # be ahead of this one. The SDK server rejects a completion before the
         # start, so it completes at the start instead.
-        step = self._history.step(step_ctx.step_key)
-        if step is not None and now < step.started_at:
-            return step.started_at
+        record = self._history.step(step_key)
+        if record is not None and now < record.started_at:
+            return record.started_at
         return now

@@ -2,6 +2,7 @@
 from render import (
     FlowContext as FlowContext,
     FlowRunMetadata as FlowRunMetadata,
+    FlowSuspended as FlowSuspended,
     Options as Options,
     Render as Render,
     RenderAsync as RenderAsync,
@@ -26,6 +27,7 @@ __all__ = [
     "TaskRunMetadata",
     "FlowContext",
     "FlowRunMetadata",
+    "FlowSuspended",
     "Options",
     "Retry",
     "start",

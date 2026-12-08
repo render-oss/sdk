@@ -191,7 +191,7 @@ class Workflows:
     @overload
     def flow(
         self,
-        func: Callable[Concatenate[FlowContext, P], R],
+        func: Callable[Concatenate[FlowContext, P], Awaitable[R]],
         /,
     ) -> FlowDefinition[P, R]: ...
 
@@ -215,11 +215,11 @@ class Workflows:
         retry: Retry | None = None,
     ) -> Any:
         """
-        Decorator to register a sync function as a durable flow.
+        Decorator to register an async function as a durable flow.
 
         The decorated function takes a FlowContext as its first
         parameter, followed by its inputs. Each ``ctx`` call is a durable
-        step that returns the step's result. When a flow attempt crashes, a later attempt replays it from the top
+        step; await it for the step's result. When a flow attempt crashes, a later attempt replays it from the top
         and finished steps return their recorded results, so flow code must
         be deterministic.
 
@@ -238,15 +238,15 @@ class Workflows:
             The decorated function as a FlowDefinition.
 
         Raises:
-            ValueError: If ``retry`` is set, the function is async, the
+            ValueError: If ``retry`` is set, the function isn't async, the
                 function has no name and ``name`` is not given, its first
                 parameter can't take the context, or a task with the name is
                 already registered.
 
         Example:
             @app.flow
-            def fulfill_order(ctx: FlowContext, order_id: str) -> str:
-                return ctx.step("charge_card", charge_card, order_id)
+            async def fulfill_order(ctx: FlowContext, order_id: str) -> str:
+                return await ctx.step("charge_card", charge_card, order_id)
         """
         if retry is not None:
             raise ValueError(
@@ -265,11 +265,11 @@ class Workflows:
 
         def decorator(f: Callable[..., Any]) -> FlowDefinition:
             flow_name = _resolve_name(f, name)
-            if inspect.iscoroutinefunction(f):
+            if not inspect.iscoroutinefunction(f):
                 raise ValueError(
-                    f"Flow '{flow_name}' must be a sync function. "
-                    f"Each ctx call returns its step's result, so there's "
-                    f"nothing to await."
+                    f"Flow '{flow_name}' must be an async function. Define it "
+                    f"with async def and await each ctx call, such as "
+                    f"await ctx.step(...)."
                 )
             self._registry.register(f, flow_name, options, workflow=True)
             return FlowDefinition(f, flow_name)

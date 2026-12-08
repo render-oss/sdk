@@ -44,16 +44,16 @@ async def test_recovery_can_rerun_a_step_after_its_fatal_attempt_is_superseded(
     calls = []
 
     @app.flow
-    def wf(ctx):
-        def work():
+    async def wf(ctx):
+        async def work():
             calls.append("work")
             if violate:
                 with contextlib.suppress(FlowNestedStepError):
-                    ctx.step("illegal", lambda: None)
+                    await ctx.step("illegal", lambda: None)
             return "ok"
 
         with contextlib.suppress(FlowNestedStepError):
-            return ctx.step(
+            return await ctx.step(
                 "work", work, retry=Retry(max_retries=1, wait_duration_ms=0)
             )
         return "swallowed"
@@ -97,12 +97,12 @@ async def test_infrastructure_error_in_a_step_reaches_the_executor_as_system_fai
     error = FlowUnreachableError("history service unavailable")
 
     @app.flow
-    def wf(ctx):
+    async def wf(ctx):
         def work():
             raise error
 
         with contextlib.suppress(FlowUnreachableError):
-            ctx.step("work", work, retry=Retry(max_retries=2, wait_duration_ms=0))
+            await ctx.step("work", work, retry=Retry(max_retries=2, wait_duration_ms=0))
         return "swallowed"
 
     with pytest.raises(FlowUnreachableError) as raised:

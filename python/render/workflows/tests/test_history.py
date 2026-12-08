@@ -174,6 +174,11 @@ def test_validate_steps_rejects_bad_sequencing(steps, code, step_key):
     assert (raised.value.code, raised.value.step_key) == (code, step_key)
 
 
+@pytest.mark.parametrize("type_", [StepType.SLEEP, StepType.INVOKED, StepType.UNKNOWN])
+def test_validate_steps_allows_later_steps_after_an_open_non_inline_step(type_):
+    validate_steps([replace(step(0, done=False), type_=type_), step(1)], {})
+
+
 def test_validate_steps_allows_steps_that_share_a_seq():
     validate_steps([step(0), step(1, sub_key="a"), step(1, sub_key="b"), step(2)], {})
 

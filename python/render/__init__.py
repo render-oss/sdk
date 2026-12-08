@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING
 from render.workflows import (
     FlowContext,
     FlowRunMetadata,
+    FlowSuspended,
     Options,
     Retry,
     TaskContext,
@@ -67,6 +68,7 @@ __all__ = [
     "TaskRunMetadata",
     "FlowContext",  # First parameter of every flow
     "FlowRunMetadata",
+    "FlowSuspended",  # Raised by ctx calls when the attempt suspends
     # Configuration
     "Options",
     "Retry",

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import (
     Concatenate,
     Generic,
@@ -23,7 +23,7 @@ class FlowDefinition(Generic[P, R]):
 
     def __init__(
         self,
-        func: Callable[Concatenate[FlowContext, P], R],
+        func: Callable[Concatenate[FlowContext, P], Awaitable[R]],
         name: str,
     ) -> None:
         # Same ordering as TaskDefinition: update_wrapper copies func.__dict__
@@ -41,6 +41,6 @@ class BoundFlowDecorator(Protocol):
 
     def __call__(
         self,
-        func: Callable[Concatenate[FlowContext, P], R],
+        func: Callable[Concatenate[FlowContext, P], Awaitable[R]],
         /,
     ) -> FlowDefinition[P, R]: ...

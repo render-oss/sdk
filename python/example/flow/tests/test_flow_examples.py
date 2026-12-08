@@ -1,16 +1,25 @@
 """Keep the public examples executable against the durability SDK."""
 
+import asyncio
+import contextlib
 import copy
 from datetime import datetime, timezone
 
+import httpx2
 import pytest
 
 from example.flow import main
 from render.workflows._models.history import History
+from render.workflows._models.step import StepKey
 from render.workflows._models.task import InputResponse
+from render.workflows._models.wait import FinishedStep, WaitResult
 from render.workflows._utils import clock
 from render.workflows.client import UDSClient
-from render.workflows.durable_context import DurableFlowContext
+from render.workflows.durable_context import DurableFlowContext, FlowSuspended
+
+
+def woken(seq):
+    return WaitResult(action="proceed", finished=(FinishedStep(StepKey(seq=seq)),))
 
 
 def context(client, history=None, attempt=0):
@@ -38,7 +47,7 @@ def test_inline_retry_stays_in_one_flow_attempt(client, mocker):
         clock, "now", return_value=datetime(2026, 1, 2, tzinfo=timezone.utc)
     )
     with context(client) as ctx:
-        assert main.inline_retry.func(ctx) == 3
+        assert asyncio.run(main.inline_retry.func(ctx)) == 3
 
     assert client.step_start.call_count == 1
     assert client.step_complete.call_count == 1
@@ -52,7 +61,7 @@ def test_replay_reuses_completed_step(client, mocker):
     log_attempt = mocker.spy(main.logger, "info")
 
     with context(client, history) as ctx:
-        assert main.inline_retry.func(ctx) == 3
+        assert asyncio.run(main.inline_retry.func(ctx)) == 3
 
     assert log_attempt.call_count == 3
     assert len(history.steps) == 1
@@ -63,7 +72,7 @@ def test_replay_reuses_completed_step(client, mocker):
 
     # Supply recorded history directly; this doesn't exercise backend recovery.
     with context(client, copy.deepcopy(history), attempt=1) as recovered:
-        assert main.inline_retry.func(recovered) == 3
+        assert asyncio.run(main.inline_retry.func(recovered)) == 3
 
     log_attempt.assert_not_called()
     sleep.assert_not_called()
@@ -77,5 +86,66 @@ def test_retry_counter_resets_for_each_flow_run(client, mocker):
     for _ in range(2):
         client.reset_mock()
         with context(client) as ctx:
-            assert main.inline_retry.func(ctx) == 3
+            assert asyncio.run(main.inline_retry.func(ctx)) == 3
         assert [c.args[0].attempt for c in client.step_attempt.call_args_list] == [0, 1]
+
+
+def test_each_sleep_suspends_and_the_next_attempt_replays_past_it(client, mocker):
+    history = History()
+    sends = mocker.spy(main, "send_email")
+    client.step_sleep.return_value = None
+    client.wait.return_value = WaitResult(action="suspending")
+
+    with pytest.raises(FlowSuspended), context(client, history) as ctx:
+        asyncio.run(main.remind_to_finish_signup.func(ctx, "ada@example.com"))
+    assert [c.args[1] for c in sends.call_args_list] == ["welcome"]
+
+    # Once the wake time passes, /wait answers the open sleep as finished.
+    client.wait.side_effect = [woken(1), WaitResult(action="suspending")]
+    sends.reset_mock()
+    with pytest.raises(FlowSuspended), context(client, history, attempt=1) as ctx:
+        asyncio.run(main.remind_to_finish_signup.func(ctx, "ada@example.com"))
+    assert [c.args[1] for c in sends.call_args_list] == ["reminder"]
+
+    client.wait.side_effect = [woken(3)]
+    sends.reset_mock()
+    with context(client, history, attempt=2) as ctx:
+        assert asyncio.run(
+            main.remind_to_finish_signup.func(ctx, "ada@example.com")
+        ) == ("last_reminder:ada@example.com")
+    assert [c.args[1] for c in sends.call_args_list] == ["last_reminder"]
+
+    sleeps = [c.args[0] for c in client.step_sleep.call_args_list]
+    assert [(r.step_key.seq, r.duration_ms) for r in sleeps] == [
+        (1, 86_400_000),
+        (1, 86_400_000),
+        (3, 518_400_000),
+        (3, 518_400_000),
+    ]
+
+
+@contextlib.contextmanager
+def status_transport(handler):
+    main.use_status_transport(httpx2.MockTransport(handler))
+    try:
+        yield
+    finally:
+        main.use_status_transport(None)
+
+
+def test_check_services_runs_its_async_steps_on_one_loop(client):
+    requested = []
+    loops = set()
+
+    def status(request: httpx2.Request) -> httpx2.Response:
+        requested.append(request.url.path)
+        loops.add(asyncio.get_running_loop())
+        name = request.url.path.rsplit("/", 1)[-1]
+        return httpx2.Response(200, json={"status": "down" if name == "db" else "up"})
+
+    with status_transport(status), context(client) as ctx:
+        assert asyncio.run(main.check_services.func(ctx, ["api", "db"])) == "down: db"
+
+    assert requested == ["/services/api", "/services/db"]
+    assert len(loops) == 1
+    assert client.step_complete.call_count == 3

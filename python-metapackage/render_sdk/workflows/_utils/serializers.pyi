@@ -10,5 +10,6 @@ from render.workflows._utils.serializers import (
     encode as encode,
     final_attempt as final_attempt,
     payload as payload,
+    task_result as task_result,
     to_wire as to_wire,
 )

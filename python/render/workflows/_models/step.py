@@ -178,6 +178,12 @@ class StepCompleteResponse(Wire):
         )
 
 
+@dataclass
+class SleepRequest(Wire):
+    step_key: StepKey
+    duration_ms: int
+
+
 class StepType(str, Enum):
     """The kind of ctx call that recorded a step."""
 

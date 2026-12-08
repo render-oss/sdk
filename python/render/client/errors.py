@@ -71,6 +71,13 @@ class ServerError(RenderError):
     pass
 
 
+class ResponseParseError(RenderError):
+    """The workflow system's answer didn't parse: not JSON, or not the shape
+    the call expects.
+
+    The client doesn't retry it: the same request would get the same answer."""
+
+
 class ExecutionError(RenderError):
     """Exception for a task run or a flow step that failed.
 

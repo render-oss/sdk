@@ -7,7 +7,10 @@ from render.workflows._determinism import (
     _DESCRIPTION_LIMIT as _DESCRIPTION_LIMIT,
     _canonical as _canonical,
     _describe as _describe,
+    _describe_recorded as _describe_recorded,
+    _describe_sleep as _describe_sleep,
     _type_divergence as _type_divergence,
     args_divergence as args_divergence,
     encoding_failure_divergence as encoding_failure_divergence,
+    sleep_divergence as sleep_divergence,
 )

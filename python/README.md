@@ -6,7 +6,7 @@ The official Python SDK for Render. Define Workflow tasks and flows, manage task
 
 - **REST API Client**: Run, monitor, cancel, and list task runs and flow runs
 - **Task Definition**: Decorator-based task registration with the `Workflows` class
-- **Durable Flows**: Flows that replay after a crash, with steps that retry in-process
+- **Durable Flows**: Flows that replay after a crash, steps that retry in-process, and sleeps of up to 30 days
 - **Server-Sent Events**: Real-time streaming of task run events
 - **Sync & Async**: Synchronous `Render` client (default) and async `RenderAsync` variant
 - **Retry Configuration**: Configurable retry behavior with exponential backoff
@@ -146,7 +146,7 @@ runs = render.workflows.list_flow_runs(ListFlowRunsParams(limit=10, status=["fai
 ```
 
 `run_flow` checks the run's status with backoff (1 second, doubling up to 60)
-until it finishes, and keeps waiting while the run is paused. It returns the
+until it finishes, and keeps waiting while the run is paused or sleeping. It returns the
 details of a succeeded run and raises `FlowRunError` if the run fails or is
 canceled; the error's `details` carry the final status and `error`. It has no
 deadline. `start_flow` returns after the run is created; the details from
@@ -243,9 +243,10 @@ Each `ctx` call in a flow is a durable **step**, and the SDK records its
 result. After a crash, the flow reruns from the top, and `ctx` calls for
 finished steps return the recorded results instead of running again.
 
-A flow is a sync function that takes a `FlowContext` as its first parameter.
-`ctx.step(name, fn, *args, retry=...)` runs `fn` inline, in the flow's process,
-and returns its result. Without `retry`, a step makes one attempt.
+A flow is an `async def` function that takes a `FlowContext` as its first
+parameter, and it awaits every `ctx` call. `await ctx.step(name, fn, *args,
+retry=...)` runs `fn` inline, in the flow's process, and returns its result.
+Without `retry`, a step makes one attempt.
 
 ```python
 import uuid
@@ -261,37 +262,160 @@ def charge_card(order_id: str, total: int) -> dict:
 
 
 @app.flow
-def fulfill_order(ctx: FlowContext, order_id: str, total: int, email: str) -> dict:
-    charge = ctx.step(
+async def fulfill_order(
+    ctx: FlowContext, order_id: str, total: int, email: str
+) -> dict:
+    charge = await ctx.step(
         "charge",
         charge_card,
         order_id,
         total,
         retry=Retry(max_retries=3, wait_duration_ms=1000),
     )
-    invoice = ctx.step("invoice", create_invoice, order_id)
-    receipt_id = ctx.step("receipt_id", lambda: str(uuid.uuid4()))
-    ctx.step("send", send_receipt, email, invoice["id"], receipt_id)
+    invoice = await ctx.step("invoice", create_invoice, order_id)
+    receipt_id = await ctx.step("receipt_id", lambda: str(uuid.uuid4()))
+    await ctx.step("send", send_receipt, email, invoice["id"], receipt_id)
     return {"charge": charge["id"], "invoice": invoice["id"]}
 ```
+
+#### Async steps
+
+A step can be a sync or an async function. Steps run on a thread of the flow
+attempt's own, not on the flow's event loop. All async steps in a flow
+attempt run on one event loop on that thread, so a client bound to that loop, such as an
+`httpx.AsyncClient`, can be created once and reused by later steps. The
+runtime runs one flow attempt per process, so a module-level client like the
+one below lasts for the attempt.
+
+```python
+import httpx
+
+http = None
+
+
+def client() -> httpx.AsyncClient:
+    global http
+    if http is None:
+        http = httpx.AsyncClient(base_url="https://api.example.com")
+    return http
+
+
+async def fetch_order(order_id: str) -> dict:
+    response = await client().get(f"/orders/{order_id}")
+    response.raise_for_status()
+    return response.json()
+
+
+@app.flow
+async def ship(ctx: FlowContext, order_id: str) -> str:
+    order = await ctx.step("fetch", fetch_order, order_id)  # async step
+    label = await ctx.step("label", make_label, order)  # sync step
+    await ctx.step("notify", notify_customer, order["email"], label)  # same client
+    return label
+```
+
+No event loop runs on the steps' thread while a sync step runs, so a sync
+step can call `asyncio.run` or a library's sync wrapper around async code.
+
+An async step must await the tasks it starts. When an async step returns,
+the SDK cancels any task it left running and logs a warning naming the step,
+because that work would run past the step's recorded result and wouldn't run
+again on replay. So a client that keeps a background task of its own, such as
+an MCP session or a websocket with keepalive pings, can't outlive the step
+that opened it.
 
 Rules for flow code:
 - **Be deterministic.** A replay must make the same `ctx` calls in the same
   order with the same inputs. Put I/O, clocks, random values and anything else
   non-deterministic inside a step.
-- **Run one step at a time.** Parallel steps are not supported yet.
-- **Steps are sync functions and make no `ctx` calls.** A step's arguments and
-  result are recorded as JSON.
+- **Await each `ctx` call before making the next.** A flow runs one `ctx` call
+  at a time. A `ctx` call made while another is open, such as from
+  `asyncio.gather`, `asyncio.TaskGroup` or `asyncio.create_task`, fails the run.
+- **Await only `ctx` calls.** Awaiting anything else in flow code, such as
+  `asyncio.sleep` or an HTTP client, isn't supported: it isn't recorded, so a
+  replay can't repeat it. Do that work inside a step.
+- **Steps make no `ctx` calls.** They can be sync or async functions. A step's
+  arguments and result are recorded as JSON.
 - **Set retries on steps, not flows.** Flows take no retry policy: they replay
   after infrastructure failures instead.
 - **If a step fails for good, the run fails**, even if the flow catches the
   error. Raise `TerminalFlowError` from a step to fail it without retrying.
 - **Don't pass secrets through step inputs or outputs.** Render stores them.
-- `ctx.invoke` and `ctx.sleep` are not supported yet, so flows can't run
-  registered tasks. Call the task's plain function as a step instead.
+
+Flows written for v1.13.0 were sync functions. Make each one `async def` and
+put `await` before each `ctx` call; registering a sync flow raises an error
+that says so.
 
 For limits, supported regions and how flow runs recover, see the
 [Workflows documentation](https://render.com/docs/workflows).
+
+#### Sleeping
+
+`await ctx.sleep(...)` pauses a flow for 5 seconds to 30 days without
+holding a container, and returns once the sleep is over. A sleep that isn't
+awaited never starts. While it sleeps, the attempt
+may suspend, and the run's status is `sleeping`. When the sleep is over, the
+flow resumes in a new attempt that reruns it from the top: finished steps
+return their recorded results, and the finished sleep returns right away.
+
+```python
+from render import FlowContext, Workflows
+
+app = Workflows()
+
+
+@app.flow
+async def remind_to_finish_signup(ctx: FlowContext, email: str) -> None:
+    await ctx.step("send_welcome", send_welcome, email)
+    await ctx.sleep("1d")
+    await ctx.step("send_reminder", send_reminder, email)
+```
+
+Pass a `timedelta` or a string with a whole number and one unit (`ms`, `s`,
+`m`, `h` or `d`), such as `"90m"`. Numbers are not accepted: use `"5s"` or
+`timedelta(seconds=5)`.
+
+The wake time is fixed when the sleep starts, so a replay doesn't restart it.
+
+Rules for sleeping:
+- **Code outside steps runs again after every wake.** Keep side effects, such
+  as sending email, in a step.
+- **Sleep for the same duration on every replay.** The duration is part of the
+  replay check, so a duration computed from the clock outside a step fails the
+  run when it wakes. Read the clock inside a step.
+- **Let the suspend propagate.** `ctx` calls raise `FlowSuspended` when the
+  attempt suspends. It's a `BaseException`, so
+  `except Exception` doesn't catch it, and if the flow catches it anyway, the
+  next `ctx` call raises it again and the attempt still suspends.
+
+#### Invoking tasks
+
+`await ctx.invoke(task, *args)` runs a registered task as its own task run, as
+a step, and returns the task's return value. The task runs on its own instance
+with its own plan and retries. If the task failed for good, `ctx.invoke`
+raises `StepError`; the flow can catch it and take another path. While the
+flow waits, the attempt may suspend and the run shows as waiting. A replay
+doesn't start the task again.
+
+```python
+@app.task
+def charge(ctx: TaskContext, order_id: str) -> str:
+    return payments.charge(order_id)
+
+
+@app.flow
+async def checkout(ctx: FlowContext, order_ids: list[str]) -> list[str]:
+    # Each charge runs after the one before it finishes.
+    return [await ctx.invoke(charge, o) for o in order_ids]
+```
+
+Rules for invoking:
+
+- **Pass the task's arguments positionally.**
+- **Await the invoke before the next `ctx` call.** `ctx.invoke` starts the
+  task when it's called. If the flow makes another `ctx` call or returns
+  before awaiting it, the run fails with an error that names the step.
+- A flow can't invoke another flow, and a step can't call `ctx.invoke`.
 
 ### Run the Local Task Server
 

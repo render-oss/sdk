@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from render.client.errors import (
     DeterminismError,
@@ -22,17 +23,25 @@ from render.client.errors import (
 )
 from render.workflows import _determinism
 from render.workflows._models.history import History
-from render.workflows._models.step import StepKey, StepRecord, StepResult
+from render.workflows._models.step import StepKey, StepRecord, StepResult, StepType
 from render.workflows._models.task import DeterminismDetails, DeterminismKind
+from render.workflows._models.wait import FinishedStep
 from render.workflows._models.wire import UNSET, Unset
+from render.workflows._step_loop import _StepLoop
 from render.workflows._utils import clock, serializers
+from render.workflows._utils.duration import sleep_ms
 from render.workflows._utils.step_errors import (
     raised_error,
     recorded_error,
 )
-from render.workflows._utils.step_journal import RunFailure, StepJournal
+from render.workflows._utils.step_journal import (
+    FlowSuspended,
+    RunFailure,
+    StepJournal,
+)
 from render.workflows.context import FlowContext, FlowRunMetadata
 from render.workflows.flow import FlowDefinition
+from render.workflows.step_future import StepFuture, StepFutureOutcome
 from render.workflows.task import Retry, TaskDefinition
 
 if TYPE_CHECKING:
@@ -42,13 +51,20 @@ if TYPE_CHECKING:
     from render.workflows.client import UDSClient
 
 
-_ONE_STEP_AT_A_TIME = (
-    "A flow runs one step at a time, so a step's function can't make ctx calls."
-)
+T = TypeVar("T")
 
 
 class _ConcurrentStepError(TerminalFlowError):
-    """A ctx call made while another step is in flight."""
+    """A ctx call made while another step is open."""
+
+
+def _one_call_at_a_time(open_step: StepContext) -> str:
+    return (
+        f"A flow runs one ctx call at a time: await each ctx call before making "
+        f"the next one. Step {open_step.step_key.seq} ({open_step.name!r}) is "
+        f"still open. asyncio.gather, asyncio.TaskGroup and create_task over "
+        f"ctx calls aren't currently supported."
+    )
 
 
 @dataclass(frozen=True)
@@ -92,12 +108,12 @@ class DurableFlowContext(FlowContext):
     _journal: StepJournal
     _next_seq: int = 0
     """The seq the next step will take."""
-    _in_flight: bool = False
-    """Whether a ctx call owns the one-step-at-a-time slot, from
-    sequence allocation until the step returns or raises.
-    """
+    _open_step: StepContext | None = None
+    """The step that owns the one-call-at-a-time slot, from sequence
+    allocation until the step returns or raises."""
     _entered: bool = False
     """Whether the context has run its attempt. A context runs one attempt."""
+    _cancelled: bool = False
 
     def __init__(self, client: UDSClient, input_response: InputResponse) -> None:
         task_run_id = input_response.task_run_id
@@ -119,6 +135,7 @@ class DurableFlowContext(FlowContext):
             session_id=task_run_id,
             failure=self._failure,
         )
+        self._step_loop = _StepLoop()
 
     def __enter__(self) -> DurableFlowContext:
         # A reused context would replay from its last seq, and could carry a
@@ -134,9 +151,20 @@ class DurableFlowContext(FlowContext):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        self._in_flight = False
-        # A run failure fails the run even if the flow caught it, returned
-        # normally, or raised a different error in its place.
+        unawaited = self._open_step
+        self._open_step = None
+        self._step_loop.close()
+        # Only an invoke holds the slot past its call, until it is awaited.
+        if unawaited is not None and exc_type is None:
+            self._failure.stop(
+                TerminalFlowError(
+                    f"The flow returned before awaiting step "
+                    f"{unawaited.step_key.seq} ({unawaited.name!r}). Await "
+                    f"each ctx call, such as await ctx.invoke(...)."
+                )
+            )
+        # A run failure or a suspension stops the run even if the flow caught
+        # it, returned normally, or raised a different error in its place.
         self._failure.raise_if_set()
         # A failed flow can stop short of its history; a successful one
         # can't. E.g. a replay that returns before a recorded refund step.
@@ -148,9 +176,22 @@ class DurableFlowContext(FlowContext):
         return self._metadata
 
     @property
-    def run_failure(self) -> ExecutionError | None:
-        """The error that stopped the attempt, or None if nothing did."""
+    def run_failure(self) -> ExecutionError | FlowSuspended | None:
+        """What stopped the attempt, or None if nothing did."""
         return self._failure.error
+
+    def _cancel_steps(self) -> None:
+        """Stop the attempt: cancel the async step running now, if any, and
+        fail the flow's next ctx call or step attempt with CancelledError.
+        Safe to call from any thread."""
+        self._cancelled = True
+        self._step_loop.cancel()
+
+    def _raise_if_cancelled(self) -> None:
+        # A BaseException, so `except Exception` in the flow doesn't catch it
+        # and no step records it.
+        if self._cancelled:
+            raise asyncio.CancelledError()
 
     def _validate_completion(self) -> None:
         """A successful flow must have consumed every recorded step."""
@@ -169,7 +210,7 @@ class DurableFlowContext(FlowContext):
             )
         )
 
-    def invoke(self, task: Any, *args: Any, **kwargs: Any) -> Any:
+    def invoke(self, task: Any, *args: Any, **kwargs: Any) -> Awaitable[Any]:
         if isinstance(task, FlowDefinition):
             raise TypeError(
                 f"ctx.invoke({task.name}): a flow can't invoke another flow"
@@ -178,17 +219,132 @@ class DurableFlowContext(FlowContext):
             raise TypeError(
                 "ctx.invoke takes a registered task. Use ctx.step to run a function"
             )
-        raise NotImplementedError(
-            f"ctx.invoke({task.name}): invoking a registered task from a flow "
-            f"isn't supported yet"
-        )
+        if kwargs:
+            # Steps record their input as an argument list, so keyword
+            # inputs would need their own replay check.
+            raise TypeError(
+                f"ctx.invoke({task.name}) got keyword arguments {sorted(kwargs)}. "
+                f"Pass the task's arguments positionally"
+            )
+        try:
+            encoded_args = serializers.encode(list(args))
+        except (TypeError, ValueError) as e:
+            # Nothing is recorded: a run with these arguments can't replay.
+            raise self._failure.stop(
+                TerminalFlowError(
+                    f"ctx.invoke({task.name}): arguments can't be encoded: {e}"
+                )
+            ) from None
+        # Starts the task now, so the task runs even if the flow awaits
+        # the result later.
+        future = self._start_invoke(task.name, encoded_args)
+        return self._wait_for(future)
 
-    # Not on FlowContext yet, so a call fails with this error, not an
-    # AttributeError.
-    def sleep(self, *args: Any, **kwargs: Any) -> Any:
-        raise NotImplementedError("ctx.sleep: sleeping in a flow isn't supported yet")
+    def _start_invoke(self, task_name: str, encoded_args: str) -> StepFuture[Any]:
+        """Start the task, or settle it from its record on a replay. The
+        invoke keeps the one-call-at-a-time slot until _wait_for settles it."""
+        with self.start_step(task_name, None, release=False) as (
+            step_ctx,
+            recorded_step,
+        ):
+            future: StepFuture[Any] = StepFuture(
+                step_ctx.step_key, StepType.INVOKED, task_name
+            )
+            if recorded_step is None:
+                self._journal.invoke(step_ctx, encoded_args)
+                return future
+            divergence = _determinism.args_divergence(
+                recorded_step, task_name, encoded_args, StepType.INVOKED
+            )
+            if divergence is not None:
+                raise self._failure.stop(DeterminismError(divergence))
+            # An open step already started its task, so a replay waits on it
+            # by its step key and starts nothing.
+            if recorded_step.completed_at is not None:
+                future._settle(self._outcome(future, recorded_step))
+            return future
 
-    def step(self, name: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+    async def sleep(self, duration: timedelta | str) -> None:
+        future = self._start_sleep(sleep_ms(duration))
+        await self._wait_for(future)
+
+    def _start_sleep(self, duration_ms: int) -> StepFuture[None]:
+        """Start the sleep, or settle it from its record on a replay. The
+        sleep keeps the one-call-at-a-time slot until _wait_for settles it."""
+        with self.start_step("sleep", None, release=False) as (
+            step_ctx,
+            recorded_step,
+        ):
+            future: StepFuture[None] = StepFuture(
+                step_ctx.step_key, StepType.SLEEP, f"sleep({duration_ms}ms)"
+            )
+            if recorded_step is not None:
+                divergence = _determinism.sleep_divergence(recorded_step, duration_ms)
+                if divergence is not None:
+                    raise self._failure.stop(DeterminismError(divergence))
+                if recorded_step.completed_at is not None:
+                    future._settle(self._outcome(future, recorded_step))
+                    return future
+            # The sleep finishes only through /wait.
+            self._journal.sleep(step_ctx, duration_ms)
+            return future
+
+    async def _wait_for(self, future: StepFuture[T]) -> T:
+        """Wait until the future's step finishes and return or raise its
+        outcome, or stop the attempt when renderd suspends it. Releases the
+        one-call-at-a-time slot either way. One /wait is enough: a "proceed"
+        answer finishes at least one target, and the future's step is the
+        only target. _settled raises if it didn't."""
+        try:
+            # Lets the flow's other tasks run while this call holds the
+            # slot, the same as ctx.step does.
+            await asyncio.sleep(0)
+            if not future.done():
+                # Sent from the step thread, so the flow's loop stays free
+                # while renderd holds the request open.
+                result = await self._step_loop.call(
+                    self._journal.wait, [future._step_key]
+                )
+                if result.action == "suspending":
+                    raise self._failure.stop(FlowSuspended())
+                for finished in result.finished:
+                    if finished.step_key.seq == future._step_key.seq:
+                        future._settle(self._outcome(future, finished))
+            outcome = future._settled()
+            if outcome.error is not None:
+                # Built here, like a replayed step's error, so it carries
+                # this attempt's run and step.
+                raise raised_error(
+                    future._label,
+                    outcome.error,
+                    session_id=self._metadata.flow_run_id,
+                    step_key=future._step_key,
+                )
+            # A step that didn't fail has its value, None for a sleep.
+            return cast("T", outcome.value)
+        finally:
+            # sleep and invoke start their step with release=False, so the
+            # slot stays held while the step is open in renderd. This is
+            # where the step settles, so it's where the slot comes back. That
+            # stops a second ctx call from starting while one is still open.
+            if (
+                self._open_step is not None
+                and self._open_step.step_key == future._step_key
+            ):
+                self._open_step = None
+
+    def _outcome(
+        self, future: StepFuture[Any], finished: StepRecord | FinishedStep
+    ) -> StepFutureOutcome[Any]:
+        """A finished step's outcome, as step history records it. Keeps the
+        wire error, like a replayed step's record does."""
+        if finished.error is not None:
+            return StepFutureOutcome(error=finished.error)
+        if future._kind is StepType.INVOKED:
+            return StepFutureOutcome(value=_child_output(finished.output))
+        return StepFutureOutcome()
+
+    async def step(self, name: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
         if not isinstance(name, str):
             raise TypeError(
                 "ctx.step takes the step's name first, such as "
@@ -205,62 +361,63 @@ class DurableFlowContext(FlowContext):
             )
         if not callable(fn):
             raise TypeError("ctx.step takes a function to run as a step")
-        if inspect.iscoroutinefunction(fn):
-            raise TypeError(
-                "ctx.step takes a sync function. Async steps aren't supported yet"
-            )
 
         retry = _step_retry(kwargs)
         with self.start_step(name, retry) as (step_ctx, recorded_step):
-            try:
-                return self._run_step(step_ctx, recorded_step, fn, args)
-            except ExecutionError as error:
-                if not isinstance(error, StepError):
-                    # Runtime failures stop this attempt and go to the executor.
-                    # Recovery may supersede it before its callback is accepted;
-                    # they are not persisted as application step outcomes.
-                    self._failure.stop(error)
-                self._failure.raise_if_set()
+            # Lets the flow's other tasks run while this call holds the slot,
+            # so a call they make overlaps it and fails the run. Without it,
+            # Python 3.14 can finish a fast step before they get a turn.
+            await asyncio.sleep(0)
+            # The flow resumes once the step settles.
+            return await self._step_loop.call(
+                self._settled_step, step_ctx, recorded_step, fn, args
+            )
 
-                completion = error.to_step_completion()
-                outcome = (
-                    self._journal.finish_attempt(completion)
-                    if completion is not None
-                    else None
-                )
+    def _settled_step(
+        self,
+        step_ctx: StepContext,
+        recorded_step: StepRecord | None,
+        fn: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> Any:
+        """Run the step to its recorded outcome, and return or raise it."""
+        try:
+            return self._run_step(step_ctx, recorded_step, fn, args)
+        except ExecutionError as error:
+            if not isinstance(error, StepError):
+                # Runtime failures stop this attempt and go to the executor.
+                # Recovery may supersede it before its callback is accepted;
+                # they are not persisted as application step outcomes.
+                self._failure.stop(error)
+            self._failure.raise_if_set()
 
-                # A recoverable failure reaches flow code only after its write.
-                self._failure.raise_if_set()
-                if outcome is None:
-                    raise
-            return self._recorded_outcome(step_ctx, outcome)
+            completion = error.to_step_completion()
+            outcome = (
+                self._journal.finish_attempt(completion)
+                if completion is not None
+                else None
+            )
+
+            # A recoverable failure reaches flow code only after its write.
+            self._failure.raise_if_set()
+            if outcome is None:
+                raise
+        return self._recorded_outcome(step_ctx, outcome)
 
     @contextmanager
     def start_step(
-        self, name: str, retry: Retry | None
+        self, name: str, retry: Retry | None, *, release: bool = True
     ) -> Generator[tuple[StepContext, StepRecord | None], None, None]:
         """
-        Number a step as it starts and hold the one-step-at-a-time slot until
-        it finishes. Steps run one at a time, so the numbering follows the
-        order the flow calls them. Yields the step, at the attempt a
-        replay picks up from, with its record if it has one.
+        Number a step as it starts and hold the one-call-at-a-time slot until
+        it finishes. ctx calls run one at a time, so the numbering follows
+        the order the flow calls them. Yields the step, at the attempt a
+        replay picks up from, with its record if it has one. Fails the run
+        first if the call can't start a step: see _guard_step. With release
+        False, a step that starts without error keeps the slot, and the
+        caller releases it once the step settles.
         """
-        self._failure.raise_if_set()
-        # Either fails the run, even if the flow or an enclosing step
-        # catches it.
-        outer_step = _current_step_context()
-        if outer_step is not None:
-            raise self._failure.stop(
-                FlowNestedStepError(
-                    f"ctx.step can't be called within a step: step "
-                    f"{outer_step.name!r} made a ctx call from its function. "
-                    f"Make ctx calls from the flow function instead."
-                )
-            )
-        if self._in_flight:
-            raise self._failure.stop(_ConcurrentStepError(_ONE_STEP_AT_A_TIME))
-        self._in_flight = True
-
+        self._guard_step()
         # A negative policy retries nothing, the same as 0.
         if retry is not None and retry.max_retries < 0:
             retry = replace(retry, max_retries=0)
@@ -271,13 +428,42 @@ class DurableFlowContext(FlowContext):
         )
 
         self._next_seq += 1
+        self._open_step = step_ctx
         token = _step_context_var.set(step_ctx)
+        started = False
         try:
             yield step_ctx, recorded_step
+            started = True
         finally:
             # Restores the value from before the step, past any attempt's set.
             _step_context_var.reset(token)
-            self._in_flight = False
+            # A step that failed to start, e.g. a write that didn't go
+            # through or a divergence, never gets a future to wait on, so
+            # nothing else would give the slot back.
+            if release or not started:
+                self._open_step = None
+
+    def _guard_step(self) -> None:
+        """Stop a ctx call that can't start a step: one made from inside a
+        step, one made while another is open, or one after the attempt
+        stopped. start_step runs it, so no ctx call can skip it."""
+        self._raise_if_cancelled()
+        self._failure.raise_if_set()
+        # Either fails the run, even if the flow or an enclosing step
+        # catches it.
+        outer_step = _current_step_context()
+        if outer_step is not None:
+            raise self._failure.stop(
+                FlowNestedStepError(
+                    f"ctx methods can't be called within a step: step "
+                    f"{outer_step.name!r} made a ctx call from its function. "
+                    f"Make ctx calls from the flow function instead."
+                )
+            )
+        if self._open_step is not None:
+            raise self._failure.stop(
+                _ConcurrentStepError(_one_call_at_a_time(self._open_step))
+            )
 
     def _run_step(
         self,
@@ -379,12 +565,15 @@ class DurableFlowContext(FlowContext):
             )
 
         while True:
+            self._raise_if_cancelled()
             started_at = clock.now()
             try:
                 # Each attempt decodes fresh arguments, so mutations from a
                 # failed call cannot affect the next attempt or a replay.
                 # Decoding is the copy, and is cheaper than copy.deepcopy.
                 result = fn(*_decoded_args(encoded_args))
+                if inspect.isawaitable(result):
+                    result = self._step_loop.run(result, step_ctx.name)
             except (TerminalFlowError, FlowUnreachableError):
                 raise
             except Exception as e:
@@ -531,6 +720,12 @@ def _decoded_output(recorded_step: StepRecord) -> Any:
     """A finished step's recorded output."""
     output = recorded_step.output
     return serializers.decode(output) if output else None
+
+
+def _child_output(output: str | None) -> Any:
+    if not output:
+        return None
+    return serializers.task_result(serializers.decode(output))
 
 
 def _decoded_args(encoded: str) -> list[Any]:

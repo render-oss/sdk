@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any, ParamSpec, TypeVar
 
 from render import _startup
@@ -32,6 +32,7 @@ from render.client.errors import (
     ClientError,
     RateLimitError,
     RenderError,
+    ResponseParseError,
     ServerError,
     TaskRunError,
 )
@@ -39,10 +40,12 @@ from render.client.errors import TimeoutError as SdkTimeoutError
 from render.version import get_user_agent
 from render.workflows._models.registration import Tasks
 from render.workflows._models.step import (
+    SleepRequest,
     StepAttemptRequest,
     StepAttemptResponse,
     StepCompleteRequest,
     StepCompleteResponse,
+    StepKey,
     StepStartRequest,
     StepStartResponse,
 )
@@ -60,17 +63,26 @@ from render.workflows._models.task import (
     TaskError,
     TaskErrorReason,
 )
+from render.workflows._models.wait import WaitResult, wait_request, wait_result
 from render.workflows._models.wire import Unset
 from render.workflows._uds_http import (
     HttpStatusError,
     request_json,
     request_json_sync,
 )
+from render.workflows._utils import serializers
 
 logger = logging.getLogger(__name__)
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+class StepOperation(StrEnum):
+    """Names a step route in error messages."""
+
+    RECORD_STEP = "record step"
+    WAIT = "wait"
 
 
 class Status(Enum):
@@ -105,6 +117,9 @@ class CallbackRequest:
 POLLING_INTERVAL = 1.0
 POLLING_TIMEOUT = 24 * 60 * 60  # 24 hours
 QUERY_TIMEOUT = 15  # 15 seconds
+# Longer than QUERY_TIMEOUT, since renderd can hold /wait open before it
+# answers.
+_WAIT_TIMEOUT = 60.0
 
 # Total retry window is ~5 minutes (303.75 seconds)
 _UDS_MAX_RETRIES = 25
@@ -260,7 +275,9 @@ def _translated(operation: str) -> Generator[None, None, None]:
             raise ClientError(full, status_code=e.status, json_body=json_body) from e
         raise ServerError(full) from e
     except json.JSONDecodeError as e:
-        raise RenderError(f"{operation} failed: non-JSON response: {e}") from e
+        raise ResponseParseError(
+            f"{operation} failed to parse response: not JSON: {e}"
+        ) from e
     except OSError as e:
         raise ServerError(f"{operation} network error: {e}") from e
 
@@ -297,6 +314,7 @@ class UDSClient:
         method: str,
         path: str,
         body: dict[str, Any] | None,
+        timeout: float = QUERY_TIMEOUT,
     ) -> Any:
         """Blocking :meth:`_request`, for flow step writes."""
         return request_json_sync(
@@ -305,7 +323,7 @@ class UDSClient:
             path=path,
             body=body,
             user_agent=get_user_agent(),
-            timeout=QUERY_TIMEOUT,
+            timeout=timeout,
         )
 
     @_retry_transient_errors
@@ -386,10 +404,7 @@ class UDSClient:
             result = await self.get_task_result(task_run_id)
 
             if result.status == Status.SUCCESS:
-                actual_result = result.result
-                if isinstance(actual_result, list) and len(actual_result) == 1:
-                    return actual_result[0]
-                return actual_result
+                return serializers.task_result(result.result)
             elif result.status == Status.ERROR:
                 raise TaskRunError(f"Subtask failed: {result.error}")
             elif result.status == Status.RUNNING:
@@ -407,37 +422,91 @@ class UDSClient:
             raise RenderError(f"run subtask failed: unexpected response: {payload!r}")
         return RunSubtaskResponse.from_dict(payload)
 
-    # Step writes block: they're made from the flow's own sync code.
+    # Step writes block. A step's own writes run on the step thread, but
+    # sleep and invoke send their start from the flow's thread, so the
+    # flow's event loop waits on that one write.
 
     @_retry_transient_errors_sync
-    @_translate_errors_sync("record step")
+    @_translate_errors_sync("run subtask")
+    def run_flow_subtask(self, request: RunSubtaskRequest) -> RunSubtaskResponse:
+        """Start a flow's invoked task, returning its run without waiting."""
+        payload = self._request_sync("POST", "/run-subtask", request.to_dict())
+        if not isinstance(payload, dict):
+            raise RenderError(f"run subtask failed: unexpected response: {payload!r}")
+        return RunSubtaskResponse.from_dict(payload)
+
+    @_retry_transient_errors_sync
+    @_translate_errors_sync(StepOperation.RECORD_STEP)
     def step_start(self, request: StepStartRequest) -> StepStartResponse:
         """Record an inline step's start, before its first attempt runs."""
-        return StepStartResponse.from_dict(
-            self._step_write("/step-inline/start", request.to_dict())
+        return self._request_object(
+            StepOperation.RECORD_STEP,
+            "/step-inline/start",
+            request.to_dict(),
+            StepStartResponse.from_dict,
         )
 
     @_retry_transient_errors_sync
-    @_translate_errors_sync("record step")
+    @_translate_errors_sync(StepOperation.RECORD_STEP)
     def step_attempt(self, request: StepAttemptRequest) -> StepAttemptResponse:
         """Record a failed attempt of an inline step that will be retried."""
-        return StepAttemptResponse.from_dict(
-            self._step_write("/step-inline/attempt", request.to_dict())
+        return self._request_object(
+            StepOperation.RECORD_STEP,
+            "/step-inline/attempt",
+            request.to_dict(),
+            StepAttemptResponse.from_dict,
         )
 
     @_retry_transient_errors_sync
-    @_translate_errors_sync("record step")
+    @_translate_errors_sync(StepOperation.RECORD_STEP)
     def step_complete(self, request: StepCompleteRequest) -> StepCompleteResponse:
         """Record an inline step's output or final error."""
-        return StepCompleteResponse.from_dict(
-            self._step_write("/step-inline/complete", request.to_dict())
+        return self._request_object(
+            StepOperation.RECORD_STEP,
+            "/step-inline/complete",
+            request.to_dict(),
+            StepCompleteResponse.from_dict,
         )
 
-    def _step_write(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        payload = self._request_sync("POST", path, body)
+    @_retry_transient_errors_sync
+    @_translate_errors_sync("sleep")
+    def step_sleep(self, request: SleepRequest) -> None:
+        """The answer is ignored: /wait reports when the sleep finishes."""
+        self._request_sync("POST", "/step-sleep", request.to_dict())
+
+    @_retry_transient_errors_sync
+    @_translate_errors_sync(StepOperation.WAIT)
+    def wait(self, targets: list[StepKey]) -> WaitResult:
+        return self._request_object(
+            StepOperation.WAIT,
+            "/wait",
+            wait_request(targets),
+            lambda d: wait_result(targets, d),
+            timeout=_WAIT_TIMEOUT,
+        )
+
+    def _request_object(
+        self,
+        operation: StepOperation,
+        path: str,
+        body: dict[str, Any],
+        parse: Callable[[dict[str, Any]], R],
+        timeout: float = QUERY_TIMEOUT,
+    ) -> R:
+        """POST to a step route and parse its JSON object answer. An answer
+        that doesn't parse raises ResponseParseError."""
+        payload = self._request_sync("POST", path, body, timeout=timeout)
         if not isinstance(payload, dict):
-            raise RenderError(f"record step failed: unexpected response: {payload!r}")
-        return payload
+            raise ResponseParseError(
+                f"{operation} failed to parse response: not an object: {payload!r}"
+            )
+        try:
+            return parse(payload)
+        # AttributeError: a nested field that isn't an object.
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            raise ResponseParseError(
+                f"{operation} failed to parse response: {e}"
+            ) from e
 
     @_retry_transient_errors
     @_translate_errors("register tasks")

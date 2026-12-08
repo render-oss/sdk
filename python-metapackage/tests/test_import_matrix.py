@@ -26,6 +26,7 @@ TOP_LEVEL_ALL: tuple[str, ...] = (
     "TaskRunMetadata",
     "FlowContext",
     "FlowRunMetadata",
+    "FlowSuspended",
     "Options",
     "Retry",
     "start",

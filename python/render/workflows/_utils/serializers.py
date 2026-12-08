@@ -23,6 +23,14 @@ def decode(value: str) -> object:
     return json.loads(value)
 
 
+def task_result(value: object) -> object:
+    """A task's return value, from its run's result: a one-item list is
+    unwrapped, as UDSClient.run_subtask has always done."""
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return value
+
+
 def to_wire(value: str) -> str:
     """The base64 the socket API carries for encoded JSON."""
     return base64.b64encode(value.encode()).decode()

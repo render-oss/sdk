@@ -25,6 +25,7 @@ __all__ = [
     "FlowContext",
     "FlowDefinition",
     "FlowRunMetadata",
+    "FlowSuspended",
     "WorkflowTaskContext",
     "Workflows",
     "start",

@@ -31,6 +31,7 @@ __all__ = [
     "TaskRunMetadata",
     "FlowContext",
     "FlowRunMetadata",
+    "FlowSuspended",
     "Options",
     "Retry",
     "start",

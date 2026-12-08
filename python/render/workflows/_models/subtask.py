@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from render.workflows._models.step import StepKey
 from render.workflows._models.task import TaskComplete, TaskError
 from render.workflows._models.wire import UNSET, Unset, Wire
 
@@ -23,6 +24,9 @@ class RunSubtaskRequest(Wire):
     # Caller-pinned creation time (RFC 3339). Must be stable across retries: the
     # scheduler deduplicates on (idempotency_key, created_at).
     created_at: str | Unset = UNSET
+    # Set for a flow's invoked step, which leaves idempotency_key and
+    # created_at unset.
+    step_key: StepKey | Unset = UNSET
 
 
 @dataclass

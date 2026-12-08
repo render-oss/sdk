@@ -3,6 +3,7 @@ from render.workflows._models.subtask import (
     Any as Any,
     RunSubtaskRequest as RunSubtaskRequest,
     RunSubtaskResponse as RunSubtaskResponse,
+    StepKey as StepKey,
     SubtaskResultRequest as SubtaskResultRequest,
     SubtaskResultResponse as SubtaskResultResponse,
     TaskComplete as TaskComplete,

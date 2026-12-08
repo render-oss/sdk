@@ -118,11 +118,12 @@ class History:
         self,
         step_key: StepKey,
         *,
-        task_name: str,
         started_at: datetime,
+        task_name: str | None = None,
         encoded_input: str | None = None,
+        type_: StepType = StepType.INLINE,
     ) -> None:
-        """Start an inline step, as the SDK server records it."""
+        """Start a step, as the SDK server records it."""
         # The first start of a step wins.
         if self.step(step_key) is not None:
             return
@@ -132,7 +133,7 @@ class History:
         self.steps.append(
             StepRecord(
                 step_key=step_key,
-                type_=StepType.INLINE,
+                type_=type_,
                 workflow_attempt=0,
                 started_at=started_at,
                 task_name=task_name,
@@ -221,7 +222,7 @@ def validate_steps(
 ) -> None:
     """Check
     - the steps' seqs count up from first_seq
-    - only the last step is open
+    - only the last step can be an open inline step
     - the last step's failed attempts fit it.
     """
     if not steps:
@@ -242,12 +243,25 @@ def validate_steps(
                 f"expected seq {prev.step_key.seq + 1}",
                 step.step_key,
             )
-        if prev.completed_at is None:
-            raise FlowHistoryError(
-                FlowHistoryErrorCode.AFTER_OPEN,
-                "steps come after this unfinished step",
-                prev.step_key,
-            )
+        # No `case _`: every StepType is listed, and a type renderd sends
+        # that this SDK doesn't know parses as UNKNOWN, so replay reports it
+        # as a divergence instead of this check failing on it.
+        match prev.type_:
+            case StepType.INLINE:
+                # Inline steps run one at a time, so an open one must be the
+                # last step.
+                if prev.completed_at is None:
+                    raise FlowHistoryError(
+                        FlowHistoryErrorCode.AFTER_OPEN,
+                        "steps come after this unfinished step",
+                        prev.step_key,
+                    )
+            case StepType.SLEEP | StepType.INVOKED:
+                # These keep running while the flow starts later steps.
+                pass
+            case StepType.UNKNOWN:
+                # Replay reports it as a divergence once the flow reaches it.
+                pass
 
     last = steps[-1]
     # Only the last step can be resumed, so other steps' attempts don't matter.

@@ -10,6 +10,7 @@ from render.client.errors import (
     FlowCancelledError,
     FlowLimitError,
     FlowUnreachableError,
+    ResponseParseError,
     ServerError,
     TerminalFlowError,
 )
@@ -50,8 +51,16 @@ def test_a_write_is_recorded_before_it_is_sent(journal, client):
     assert recorded_when_sent == [True]
 
 
-def test_a_failed_write_fails_the_run(journal, client, failure):
-    client.step_start.side_effect = ServerError("down")
+@pytest.mark.parametrize(
+    "error",
+    [
+        ServerError("down"),
+        ResponseParseError("record step failed to parse response: not an object: []"),
+    ],
+    ids=["unreachable", "unparsable-answer"],
+)
+def test_a_failed_write_fails_the_run(journal, client, failure, error):
+    client.step_start.side_effect = error
 
     with pytest.raises(FlowUnreachableError) as raised:
         journal.start(STEP)

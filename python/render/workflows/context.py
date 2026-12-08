@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ParamSpec, Protocol, TypeVar
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, ParamSpec, Protocol, TypeVar, overload
 
 from render.workflows._models.wire import Unset
 
@@ -72,11 +73,25 @@ class FlowContext(Protocol):
     """
     The first argument of every flow.
 
-    Every call on it is a durable step. Flow code must make the same
-    ``ctx`` calls in the same order with the same inputs on every replay,
-    so put anything non-deterministic, such as I/O, clocks or random values,
-    inside a step. Steps run one at a time: each call returns once its
-    step finishes.
+    Every call on it is a durable step, and every call must be awaited.
+    Flow code must make the same ``ctx`` calls in the same order with the
+    same inputs on every replay, so put anything non-deterministic, such as
+    I/O, clocks or random values, inside a step. Awaiting anything other
+    than a ``ctx`` call in flow code isn't supported.
+
+    - ``await ctx.step(...)`` runs its function inline and returns its
+      result once it finishes.
+    - ``await ctx.sleep(...)`` sleeps as a step and returns once the sleep
+      is over.
+    - ``await ctx.invoke(...)`` runs a registered task as its own task run
+      and returns its result once the task finishes.
+
+    A flow runs one ``ctx`` call at a time: await each call before making
+    the next. A call made while another is open, such as from
+    ``asyncio.gather``, ``asyncio.TaskGroup`` or ``create_task``, fails the
+    run.
+
+    The flow runs on an event loop of its own in a worker thread.
     """
 
     @property
@@ -84,37 +99,71 @@ class FlowContext(Protocol):
 
     def invoke(
         self, task: TaskDefinition[P, R], *args: P.args, **kwargs: P.kwargs
-    ) -> R:
+    ) -> Awaitable[R]:
         """
-        Invoke a registered task as its own task run and wait for its result.
+        Run a registered task as its own task run, as a step, and return its
+        result.
 
-        Not supported in flows yet: it raises ``NotImplementedError``.
-        Use ``step`` to run a plain function as a step.
+        The task starts when ``invoke`` is called. Await the result before
+        the next ``ctx`` call: a ``ctx`` call made first, or a flow that
+        returns first, fails the run.
+
+        If the task is still running, the attempt may suspend here, and the
+        flow replays from the start once the task finishes. A replay returns
+        or raises what the first run did, and doesn't start the task again.
 
         Args:
             task: The task to run.
-            *args: Positional inputs for the task.
-            **kwargs: Named inputs for the task. Cannot be combined with *args.
+            *args: Positional inputs for the task. Keyword inputs aren't
+                supported.
 
         Returns:
             The task's return value.
+
+        Raises:
+            StepError: The task failed for good. The flow can catch it.
         """
         ...
 
-    def step(
+    @overload
+    async def step(
+        self,
+        name: str,
+        fn: Callable[..., Awaitable[R]],
+        /,
+        *args: Any,
+        retry: Retry | None = None,
+    ) -> R: ...
+
+    @overload
+    async def step(
         self,
         name: str,
         fn: Callable[..., R],
         /,
         *args: Any,
         retry: Retry | None = None,
-    ) -> R:
+    ) -> R: ...
+
+    async def step(
+        self,
+        name: str,
+        fn: Callable[..., Any],
+        /,
+        *args: Any,
+        retry: Retry | None = None,
+    ) -> Any:
         """
-        Run a plain function as an inline step, inside this process.
+        Run a plain function as an inline step, inside this process, and
+        return its result once it finishes.
 
         Pass the function's arguments positionally, then any options as
-        keywords. The function must be sync. It gets no context and can't
-        make ``ctx`` calls.
+        keywords. The function can be sync or async. It gets no context and
+        can't make ``ctx`` calls. It runs on a thread of the attempt's own,
+        not on the flow's event loop. An async function runs there on an
+        event loop shared by the attempt's async steps, so a loop-bound
+        client can be reused across them. Any task it starts but doesn't
+        await is cancelled when it returns.
 
         Args:
             name: The step's name.
@@ -124,6 +173,28 @@ class FlowContext(Protocol):
 
         Returns:
             The function's return value.
+        """
+        ...
+
+    async def sleep(self, duration: timedelta | str) -> None:
+        """
+        Sleep for the duration, as a step, and return once the sleep is over.
+
+        If the sleep is still running, the attempt may suspend here, and the
+        flow replays from the start once the sleep is over. The wake time is
+        fixed when the sleep starts, so a replay doesn't restart it.
+
+        Args:
+            duration: How long to sleep, from 5 seconds to 30 days: a ``timedelta``,
+                rounded up to whole milliseconds, or a whole number and one
+                unit (ms, s, m, h or d), such as ``"30s"``, ``"90m"`` or
+                ``"2d"``.
+
+        Raises:
+            TypeError: ``duration`` isn't a ``timedelta`` or a string.
+            ValueError: A string that isn't a whole number and one unit, a
+                negative ``timedelta``, or a duration shorter than 5 seconds
+                or longer than 30 days.
         """
         ...
 

@@ -20,6 +20,7 @@ from render.client.errors import (
     PurgedStepError as PurgedStepError,
     RateLimitError as RateLimitError,
     RenderError as RenderError,
+    ResponseParseError as ResponseParseError,
     ServerError as ServerError,
     StepAttemptRecord as StepAttemptRecord,
     StepError as StepError,

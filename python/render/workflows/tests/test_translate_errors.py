@@ -10,7 +10,7 @@ import pytest
 from render.client.errors import (
     ClientError,
     RateLimitError,
-    RenderError,
+    ResponseParseError,
     ServerError,
 )
 from render.client.errors import TimeoutError as SdkTimeoutError
@@ -144,13 +144,13 @@ async def test_status_error_with_non_json_body_uses_raw_text():
 
 
 @pytest.mark.asyncio
-async def test_json_decode_error_becomes_render_error():
+async def test_json_decode_error_becomes_response_parse_error():
     fn = _wrap_raises("get input", json.JSONDecodeError("expecting value", "doc", 0))
-    with pytest.raises(RenderError) as exc_info:
+    with pytest.raises(ResponseParseError) as exc_info:
         await fn()
     msg = str(exc_info.value)
-    assert "get input failed" in msg
-    assert "non-JSON response" in msg
+    assert "get input failed to parse response" in msg
+    assert "not JSON" in msg
 
 
 @pytest.mark.asyncio

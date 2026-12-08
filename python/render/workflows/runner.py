@@ -17,6 +17,7 @@ from render.workflows._models.registration import (
 )
 from render.workflows._models.wire import UNSET, Unset
 from render.workflows.client import UDSClient
+from render.workflows.durable_context import FlowSuspended
 from render.workflows.executor import TaskExecutor
 from render.workflows.task import ParameterInfo, get_task_registry
 
@@ -58,15 +59,15 @@ async def run_async(socket_path: str) -> None:
 
         logger.debug(f"Executing task: {task_name}")
         await executor.execute(task_name, input_data, input_response=input_response)
-    except FlowCancelledError:
+    except (FlowCancelledError, FlowSuspended):
         await _wait_to_be_stopped()
     except Exception:
         raise
 
 
 async def _wait_to_be_stopped() -> None:
-    """Keep the process alive after a cancelled flow attempt. The
-    workflow system stops the process; exiting first would look like a
+    """Keep the process alive after a cancelled or suspended flow attempt.
+    The workflow system stops the process; exiting first would look like a
     crash."""
     await asyncio.Event().wait()
 
