@@ -204,8 +204,9 @@ Rules for flow code:
 - **Be deterministic.** A replay must make the same `ctx` calls in the same
   order with the same inputs. Put I/O, clocks, random values and anything else
   non-deterministic inside a step.
-- **Run one step at a time.** Await each `ctx` call before making the next.
-  `Promise.all` over `ctx` calls is not supported yet.
+- **Steps can run in parallel.** Make several `ctx` calls before you await
+  them, for example with `Promise.all` or `Promise.race`. A replay settles them
+  in the order they finished.
 - **Steps make no `ctx` calls.** A step's arguments and result are recorded as
   JSON, so a `Date` comes back as a string.
 - **Set retries on steps, not flows.** Flows take no retry policy: they replay

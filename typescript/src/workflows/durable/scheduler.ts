@@ -1,16 +1,23 @@
 import { type Attempt, type FlowHalt, never } from "./attempt.js";
+import type { RecordedBatches } from "./batches.js";
 import { FlowFailedError } from "./errors.js";
 import {
   AwaitablePromise,
   blockedOn,
+  type FinishedStep,
+  type RecordInline,
   type Resolved,
   type Settlement,
   type WaitableStep,
-  type WaitForAny,
+  type WaitForBatch,
   type WaitResult,
 } from "./wait.js";
 
-export type Planned = Resolved | { start: () => Promise<Resolved> };
+export type Planned =
+  | Resolved
+  | { start: () => Promise<Resolved> }
+  /** A step history completed. It settles only from its recorded batch. */
+  | { replayed: true };
 
 export type RunOutcome =
   | { kind: "returned"; value: unknown }
@@ -40,13 +47,24 @@ function ignore(): void {}
 export class FlowScheduler {
   /** A list of steps that the flow is currently awaiting */
   private readonly waitableSteps = new Map<number, WaitableEntry>();
-  /** Starts and inline steps; the flow isn't blocked while any are running. */
+  /** Starts; the flow isn't blocked while any are running. */
   private readonly inFlight = new Set<Promise<void>>();
+  /** Inline steps whose functions are running. */
+  private readonly running = new Set<Promise<void>>();
+  /** Inline steps that finished running and wait to be recorded, by seq. */
+  private readonly finished = new Map<number, RecordInline>();
+  /** Batches history recorded that a replay hasn't settled yet. */
+  private readonly replay: FinishedStep[][];
+  private nextBatch: number;
 
   constructor(
     private readonly attempt: Attempt,
-    private readonly waitForAny: WaitForAny,
-  ) {}
+    private readonly waitOnSocket: WaitForBatch,
+    recorded: RecordedBatches = { batches: [], next: 1 },
+  ) {
+    this.replay = [...recorded.batches];
+    this.nextBatch = recorded.next;
+  }
 
   async run(flow: () => unknown): Promise<RunOutcome> {
     let settled: RunOutcome | undefined;
@@ -69,20 +87,19 @@ export class FlowScheduler {
       if (halt) {
         return { kind: "halted", halt };
       }
-      if (settled) {
+      // Don't finish while an inline step is running or unrecorded.
+      if (settled && this.running.size === 0 && this.finished.size === 0) {
         return settled;
       }
-      // Calls the provided waitForAny function determine if any awaited steps are complete
-      // or if the flow should suspend.
-      await Promise.race([this.waitWhileBlocked(), this.attempt.halted]);
+      await Promise.race([this.settleNextBatch(), this.attempt.halted]);
     }
   }
 
   /**
    * Entry point for recording a waitable step.
    *  - Starts the step if it hasn't been started yet
-   *  - Returns a settled promise if the step has already completed
-   *  - Returns a promise that will settle if the step is already running
+   *  - Settles a step history completed from its recorded batch
+   *  - Waits on a step that's already running
    *
    * In all cases the returned promise is settled once the step has either completed or failed.
    * It also adds the step to the list of waitable steps being tracked by the scheduler.
@@ -112,9 +129,9 @@ export class FlowScheduler {
     this.waitableSteps.set(seq, entry);
 
     if ("start" in planned) {
-      this.sendStart(planned.start, entry);
-    } else {
-      this.apply(entry, planned);
+      this.sendStart(seq, planned.start, entry);
+    } else if (!("replayed" in planned)) {
+      this.apply(seq, entry, planned);
     }
     return promise;
   }
@@ -126,21 +143,45 @@ export class FlowScheduler {
     this.inFlight.add(tracked);
   }
 
-  private sendStart(start: () => Promise<Resolved>, entry: WaitableEntry): void {
-    const sent = this.startNow(start, entry).catch((error) => this.attempt.handleError(error));
+  private sendStart(seq: number, start: () => Promise<Resolved>, entry: WaitableEntry): void {
+    const sent = this.startNow(seq, start, entry).catch((error) => this.attempt.handleError(error));
     this.trackInFlight(sent);
   }
 
-  private async startNow(start: () => Promise<Resolved>, entry: WaitableEntry): Promise<void> {
+  private trackRunning(seq: number, record: Promise<RecordInline>): void {
+    // Add the running inline step to the set of currently running steps.
+    // And set up a resolver so that once the inline step finishes, it is
+    // removed from the running set and added to the finished set if successful.
+    const running: Promise<void> = record
+      .then(
+        (record) => {
+          // We don't settle the entry here because we need to ensure
+          // we complete each step with a deterministic batch number.
+          // Instead we settle it when we're blocked and ready to
+          // settle the next batch of steps.
+          this.finished.set(seq, record);
+        },
+        (error) => this.attempt.handleError(error),
+      )
+      .catch(ignore)
+      .finally(() => this.running.delete(running));
+    this.running.add(running);
+  }
+
+  private async startNow(
+    seq: number,
+    start: () => Promise<Resolved>,
+    entry: WaitableEntry,
+  ): Promise<void> {
     if (this.attempt.halt) {
       return never();
     }
-    this.apply(entry, await start());
+    this.apply(seq, entry, await start());
   }
 
-  private apply(entry: WaitableEntry, resolved: Resolved): void {
-    if ("finished" in resolved) {
-      entry.settle(resolved.finished);
+  private apply(seq: number, entry: WaitableEntry, resolved: Resolved): void {
+    if ("running" in resolved) {
+      this.trackRunning(seq, resolved.running);
     } else {
       entry.target = resolved.target;
     }
@@ -160,7 +201,31 @@ export class FlowScheduler {
     }
   }
 
-  private async waitWhileBlocked(): Promise<void> {
+  /**
+   * Once the flow is blocked, settle the next batch of steps
+   *  1. the next batch of results from the history
+   *  2. inline steps that have finished, recorded as the next batch;
+   *  3. nothing yet, if inline steps are running: wait for the first to finish;
+   *  4. the awaited steps that /wait finishes, as the next batch.
+   */
+  private async settleNextBatch(): Promise<void> {
+    // Check if there is a replayed batch to settle first.
+    const replayed = this.replay.shift();
+    if (replayed) {
+      return this.settle(replayed);
+    }
+
+    // Settle any finished inline steps before checking running steps.
+    if (this.finished.size > 0) {
+      return this.settleNewBatch(() => this.recordInline());
+    }
+
+    // If there are running inline steps, wait for the first to finish before settling the next batch.
+    if (this.running.size > 0) {
+      await Promise.race(this.running);
+      return;
+    }
+
     const targets = blockedOn(this.waitableSteps.values());
     if (targets.length === 0) {
       return this.attempt.stop({
@@ -171,17 +236,39 @@ export class FlowScheduler {
         ),
       });
     }
+    // Settle the next batch of steps that are being waited on.
+    return this.settleNewBatch(() => this.waitOnSocket(targets, this.nextBatch));
+  }
 
+  /** Settle the steps a new batch finishes, and number the next batch after it. */
+  private async settleNewBatch(finish: () => Promise<WaitResult>): Promise<void> {
     let result: WaitResult;
     try {
-      result = await this.waitForAny(targets);
+      result = await finish();
     } catch (error) {
       return this.attempt.handleError(error);
     }
     if (result.action === "suspending") {
       return this.attempt.stop({ kind: "suspended" });
     }
-    for (const step of result.finished) {
+    this.nextBatch++;
+    this.settle(result.finished);
+  }
+
+  /** Record every finished inline step in the next batch. */
+  private async recordInline(): Promise<WaitResult> {
+    const recording = [...this.finished].map(async ([seq, record]) => ({
+      seq,
+      finished: await record(this.nextBatch),
+    }));
+    this.finished.clear();
+    const finished = await Promise.all(recording);
+    // Sort the finished steps by their sequence number to maintain deterministic order.
+    return { action: "done", finished: finished.sort((a, b) => a.seq - b.seq) };
+  }
+
+  private settle(finished: FinishedStep[]): void {
+    for (const step of finished) {
       this.waitableSteps.get(step.seq)?.settle(step.finished);
     }
   }

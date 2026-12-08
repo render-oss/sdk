@@ -1,7 +1,7 @@
 import { RenderError } from "../errors.js";
 import { WorkflowTaskContext } from "./context.js";
 import { Attempt } from "./durable/attempt.js";
-import { waitInBatches } from "./durable/batches.js";
+import { recordedBatches } from "./durable/batches.js";
 import { DurableFlowContext } from "./durable/context.js";
 import { DeterminismError, WorkflowLimitError } from "./durable/errors.js";
 import { FlowScheduler } from "./durable/scheduler.js";
@@ -144,7 +144,8 @@ export class TaskExecutor {
     const attempt = new Attempt();
     const scheduler = new FlowScheduler(
       attempt,
-      waitInBatches(input.history?.steps ?? [], waitForAnyOnSocket(this.udsClient)),
+      waitForAnyOnSocket(this.udsClient),
+      recordedBatches(input.history?.steps ?? []),
     );
     const context = new DurableFlowContext(
       this.udsClient,

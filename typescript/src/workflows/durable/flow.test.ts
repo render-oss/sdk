@@ -43,7 +43,7 @@ const temporalDuration = (totalMs: number | Error, iso = "PT1H30M") => ({
 });
 
 const RETRY_NOT_ALLOWED_RE = /retry policy is not allowed on a workflow/;
-const ONE_STEP_RE = /one inline step at a time/;
+const NO_BATCH_RE = /Step 0 completed without a recorded completion batch/;
 const WITHIN_STEP_RE = /ctx\.step can't be called within a step: step "nested"/;
 const NAME_FIRST_RE = /takes the step's name first/;
 const EMPTY_NAME_RE = /needs a non-empty step name/;
@@ -383,6 +383,7 @@ class FakeDurableServer {
     }
     row.workflow_attempt = this.attempt;
     row.completed_at = outcome.completed_at;
+    row.completion_batch = body.completion_batch;
     if (outcome.output?.data !== undefined) row.output = outcome.output.data;
     return { applied: true };
   }
@@ -652,7 +653,8 @@ describe("workflow", () => {
       const setTimeout = globalThis.setTimeout;
       vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => {
         waits.push(ms ?? 0);
-        return setTimeout(callback, 0, ...args);
+        // Skip the retry waits, but not the client's request timeout.
+        return setTimeout(callback, ms === 100 || ms === 200 ? 0 : ms, ...args);
       });
       function failing(): never {
         throw new Error("down");
@@ -730,6 +732,7 @@ describe("workflow", () => {
           input: b64([]),
           started_at: new Date().toISOString(),
           completed_at: new Date().toISOString(),
+          completion_batch: 1,
           error: { name: "PaymentDeclinedError", message: "declined by another attempt" },
         });
       };
@@ -1039,11 +1042,11 @@ describe("workflow", () => {
   });
 
   describe("call rules", () => {
-    it("rejects parallel steps", async () => {
+    it("runs parallel steps", async () => {
       flow({ name: "wf" }, (ctx) => Promise.all([ctx.step("a", () => 1), ctx.step("b", () => 2)]));
       await serve("wf");
       await server.execute();
-      expect(server.lastCallback().error?.details).toMatch(ONE_STEP_RE);
+      expect(server.output()).toEqual([1, 2]);
     });
 
     it("fails the run on a ctx call from inside an inline step", async () => {
@@ -1206,6 +1209,7 @@ describe("workflow", () => {
         output: b64(["recorded"]),
         started_at: new Date().toISOString(),
         completed_at: new Date().toISOString(),
+        completion_batch: 1,
         ...row,
       });
     }
@@ -1213,6 +1217,14 @@ describe("workflow", () => {
     function lookup(key: string) {
       return key;
     }
+
+    it("fails the run when a completed step has no recorded batch", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
+      await serve("wf");
+      recorded({ completion_batch: undefined });
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(NO_BATCH_RE);
+    });
 
     it("matches inputs regardless of key order", async () => {
       flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, [{ b: 1, a: 2 } as any]));
@@ -1513,6 +1525,7 @@ describe("workflow", () => {
         input,
         started_at: new Date().toISOString(),
         completed_at: new Date().toISOString(),
+        completion_batch: 1,
       });
     }
 
@@ -1720,8 +1733,12 @@ describe("workflow", () => {
     });
     const sleepStep = (seq: number, ms: number, batch: number) =>
       completed(seq, { type: "sleep", input: b64(ms) }, batch);
-    const inlineStep = (seq: number, name: string, output: unknown) =>
-      completed(seq, { type: "inline", task_name: name, input: b64([]), output: b64([output]) });
+    const inlineStep = (seq: number, name: string, output: unknown, batch: number) =>
+      completed(
+        seq,
+        { type: "inline", task_name: name, input: b64([]), output: b64([output]) },
+        batch,
+      );
 
     async function replay(steps: StepRecord[]): Promise<{ error?: unknown }> {
       server.attempt = 1;
@@ -1745,12 +1762,44 @@ describe("workflow", () => {
       const { error } = await replay([
         sleepStep(0, 60_000, 2),
         sleepStep(1, 120_000, 1),
-        inlineStep(2, "long", "long"),
+        inlineStep(2, "long", "long", 3),
       ]);
 
       expect(error).toBeUndefined();
       expect(server.output()).toBe("long");
       expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("settles a race between two inline steps in the order they finished, live and on replay", async () => {
+      let releaseSlow!: () => void;
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlow = resolve;
+      });
+      const slow = vi.fn(async () => {
+        await slowGate;
+        return "slow";
+      });
+      flow({ name: "wf" }, (ctx) =>
+        Promise.race([ctx.step("slow", slow), ctx.step("fast", () => "fast")]),
+      );
+      await serve("wf");
+      server.beforeInline = (kind, body) => {
+        if (kind === "complete" && body.key.seq === 1) {
+          releaseSlow();
+        }
+      };
+
+      await server.execute();
+      expect(server.output()).toBe("fast");
+      expect(server.steps.get(1)?.completion_batch).toBe(1);
+      expect(server.steps.get(0)?.completion_batch).toBe(2);
+
+      server.requests.length = 0;
+      const { error } = await server.execute();
+      expect(error).toBeUndefined();
+      expect(server.output()).toBe("fast");
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+      expect(slow).toHaveBeenCalledTimes(1);
     });
 
     it("settles a race between a sleep and a task in the order they completed", async () => {
@@ -1771,7 +1820,7 @@ describe("workflow", () => {
           { type: "invoked", task_name: "charge", input: b64([]), output: b64(["charged"]) },
           1,
         ),
-        inlineStep(2, "charged", "charged"),
+        inlineStep(2, "charged", "charged", 3),
       ]);
 
       expect(error).toBeUndefined();
@@ -1801,10 +1850,11 @@ describe("workflow", () => {
       const handled = () =>
         [...server.steps.values()].filter((s) => s.type === "inline").map((s) => s.task_name);
       expect(handled()).toEqual(["handle-child-2", "handle-child-1", "handle-child-0"]);
+      // Each handle step's completion takes the batch after its task's /wait.
       const waits = server.requests
         .filter((r) => r.path === "/wait")
         .map((r) => r.body.completion_batch);
-      expect(waits).toEqual([1, 2, 3]);
+      expect(waits).toEqual([1, 3, 5]);
 
       server.requests.length = 0;
       expect(await server.execute()).toEqual({ outcome: "completed" });

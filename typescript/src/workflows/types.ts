@@ -133,6 +133,7 @@ export type StepAttemptResponse = components["schemas"]["StepAttemptResponse"];
 
 export type StepCompleteRequest = Omit<components["schemas"]["StepCompleteRequest"], "outcome"> & {
   outcome: StepOutcome;
+  completion_batch?: number;
 };
 
 /**

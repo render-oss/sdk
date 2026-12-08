@@ -1,12 +1,11 @@
 import type { StepRecord } from "../types.js";
-import { waitInBatches } from "./batches.js";
-import type { WaitForBatch, WaitTarget } from "./wait.js";
+import { recordedBatches } from "./batches.js";
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 
-const step = (seq: number, batch?: number): StepRecord => ({
+const step = (seq: number, batch?: number, type = "invoked"): StepRecord => ({
   step_key: { seq },
-  type: "invoked",
+  type,
   task_name: "work",
   workflow_attempt: 0,
   output: b64([`result ${seq}`]),
@@ -15,45 +14,46 @@ const step = (seq: number, batch?: number): StepRecord => ({
   ...(batch && { completion_batch: batch }),
 });
 
-describe("waitInBatches", () => {
-  it("serves each recorded batch in order, then waits on the socket with the next batch", async () => {
-    const socketWaits: [WaitTarget[], number][] = [];
-    const socket: WaitForBatch = async (targets, batch) => {
-      socketWaits.push([targets, batch]);
-      return { action: "suspending" };
-    };
-    const waitForAny = waitInBatches([step(2, 2), step(1, 1), step(0, 2), step(3)], socket);
-    const targets = [{ seq: 0 }, { seq: 1 }, { seq: 2 }];
+describe("recordedBatches", () => {
+  it.each<{ name: string; history: StepRecord[]; batches: number[][]; next: number }>([
+    { name: "no history", history: [], batches: [], next: 1 },
+    {
+      name: "groups steps by batch, in batch then seq order",
+      history: [step(2, 2), step(1, 1), step(0, 2)],
+      batches: [[1], [0, 2]],
+      next: 3,
+    },
+    {
+      name: "skips steps without a batch",
+      history: [step(0, 1), step(1)],
+      batches: [[0]],
+      next: 2,
+    },
+    {
+      name: "skips open steps",
+      history: [step(0, 1), { ...step(1), completed_at: undefined }],
+      batches: [[0]],
+      next: 2,
+    },
+  ])("$name", ({ history, batches, next }) => {
+    const recorded = recordedBatches(history);
 
-    expect(await waitForAny(targets)).toEqual({
-      action: "done",
-      finished: [{ seq: 1, finished: { value: "result 1" } }],
-    });
-    expect(await waitForAny(targets)).toEqual({
-      action: "done",
-      finished: [
-        { seq: 0, finished: { value: "result 0" } },
-        { seq: 2, finished: { value: "result 2" } },
-      ],
-    });
-    expect(await waitForAny([{ seq: 4 }])).toEqual({ action: "suspending" });
-    expect(socketWaits).toEqual([[[{ seq: 4 }], 3]]);
+    expect(recorded.batches.map((batch) => batch.map((s) => s.seq))).toEqual(batches);
+    expect(recorded.next).toBe(next);
   });
 
-  it("sends the next batch number, advancing only after a wait settles steps", async () => {
-    const sent: number[] = [];
-    const answers = ["suspending", "done", "done"] as const;
-    const waitForAny = waitInBatches([], async (_targets, batch) => {
-      sent.push(batch);
-      return answers[sent.length - 1] === "done"
-        ? { action: "done", finished: [{ seq: sent.length, finished: { value: batch } }] }
-        : { action: "suspending" };
+  it("names an inline step's error after the step", () => {
+    const failed: StepRecord = {
+      ...step(0, 1, "inline"),
+      task_name: "charge",
+      output: undefined,
+      error: { name: "Error", message: "declined" },
+    };
+
+    const [[finished]] = recordedBatches([failed]).batches;
+
+    expect(finished.finished).toMatchObject({
+      error: { message: expect.stringContaining("charge") },
     });
-
-    for (let i = 0; i < 3; i++) {
-      await waitForAny([{ seq: 1 }]);
-    }
-
-    expect(sent).toEqual([1, 1, 2]);
   });
 });

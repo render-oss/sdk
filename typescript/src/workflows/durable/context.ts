@@ -24,7 +24,7 @@ import { describeDuration, MAX_SLEEP_MS, MIN_SLEEP_MS, toDurationMs } from "./du
 import { DeterminismError, FlowFailedError, StepError } from "./errors.js";
 import type { FlowScheduler, Planned } from "./scheduler.js";
 import type { StepStarter } from "./start.js";
-import { AwaitablePromise, settlementOf } from "./wait.js";
+import { AwaitablePromise, type RecordInline, type Resolved, settlementOf } from "./wait.js";
 
 type StepType = "inline" | "invoked" | "sleep";
 
@@ -45,6 +45,16 @@ interface FinalAttempt {
   startedAt: string;
   endedAt: string;
   error: WireStepError;
+}
+
+/** A completed step settles at the point the live run settled it: its recorded batch. */
+function replayed(recorded: StepRecord): Planned {
+  if (recorded.completion_batch === undefined) {
+    throw new FlowFailedError(
+      `Step ${recorded.step_key.seq} completed without a recorded completion batch, so it can't be replayed in order`,
+    );
+  }
+  return { replayed: true };
 }
 
 function jsonPayload(data: string): Payload {
@@ -112,7 +122,6 @@ export class DurableFlowContext implements FlowContext {
   /** Identifies this run's step history. renderd checks it on each completion. */
   private readonly sessionId: string;
   private nextSeq = 0;
-  private inlineStepRunning = false;
   /** The name of the inline step whose function is running, inside that function. */
   private readonly runningStep = new AsyncLocalStorage<string>();
 
@@ -215,14 +224,17 @@ export class DurableFlowContext implements FlowContext {
     // The options come third when the function takes no arguments.
     const args = Array.isArray(argsOrOptions) ? argsOrOptions : [];
     const stepOptions = Array.isArray(argsOrOptions) ? options : argsOrOptions;
-    return this.nextStep((ref) => this.inlineStep(ref, name, fn, args, stepOptions?.retry));
+    const ref = this.takeSeq();
+    return this.addWaitableStep(ref, () =>
+      this.planInline(ref, name, fn, args, stepOptions?.retry),
+    );
   }
 
   /**
    * Check that a ctx call may start a step. Throws if the run failed or the
-   * call is nested in a step or made while another step runs; returns a
-   * promise that never settles if the attempt already stopped. Runs before a
-   * call checks its own arguments, so a bad argument can't escape these.
+   * call is nested in a step; returns a promise that never settles if the
+   * attempt already stopped. Runs before a call checks its own arguments, so
+   * a bad argument can't escape these.
    */
   private guardStep(): Promise<never> | undefined {
     const halt = this.attempt.halt;
@@ -232,7 +244,7 @@ export class DurableFlowContext implements FlowContext {
     if (halt) {
       return never();
     }
-    // Either fails the run, even if the workflow or an enclosing step catches it.
+    // Fails the run, even if the workflow or an enclosing step catches it.
     const outerStep = this.runningStep.getStore();
     if (outerStep !== undefined) {
       const error = new FlowFailedError(
@@ -242,40 +254,7 @@ export class DurableFlowContext implements FlowContext {
       this.attempt.setHalt({ kind: "failed", error });
       throw error;
     }
-    if (this.inlineStepRunning) {
-      const error = new FlowFailedError(
-        "A workflow runs one inline step at a time: await each ctx.step call before making the next ctx call. " +
-          "Promise.all over ctx.step calls isn't currently supported.",
-      );
-      this.attempt.setHalt({ kind: "failed", error });
-      throw error;
-    }
     return undefined;
-  }
-
-  /**
-   * Take the next seq synchronously, before any await, so the numbering
-   * depends only on the order of calls, then run the step.
-   */
-  private nextStep<T>(body: (ref: StepKey) => Promise<T>): Promise<T> {
-    const halted = this.guardStep();
-    if (halted) {
-      return halted;
-    }
-    const ref = this.takeSeq();
-    this.inlineStepRunning = true;
-    const result = body(ref).then(
-      (value) => {
-        this.inlineStepRunning = false;
-        return value;
-      },
-      (error) => {
-        this.inlineStepRunning = false;
-        return this.attempt.handleError(error);
-      },
-    );
-    this.scheduler.trackInFlight(result);
-    return result;
   }
 
   private addWaitableStep(ref: StepKey, plan: () => Planned): Promise<any> {
@@ -304,26 +283,27 @@ export class DurableFlowContext implements FlowContext {
     if (!recorded) {
       return { start: this.starter.invoke(ref, taskName, args) };
     }
-    // Even a completed child goes through the wait, so it settles in its
-    // recorded batch.
+    if (recorded.completed_at) {
+      return replayed(recorded);
+    }
     return { target: ref };
   }
 
   private planSleep(ref: StepKey, durationMs: number): Planned {
     const recorded = this.match(ref, "sleep", "", durationMs);
     if (recorded?.completed_at) {
-      return { target: ref };
+      return replayed(recorded);
     }
     return { start: this.starter.sleep(ref, durationMs) };
   }
 
-  private async inlineStep(
+  private planInline(
     ref: StepKey,
     name: string,
     fn: (...args: unknown[]) => unknown,
     args: unknown[],
     retry: Retry | undefined,
-  ): Promise<unknown> {
+  ): Planned {
     let input: string;
     try {
       input = encodeArgs(args);
@@ -334,15 +314,21 @@ export class DurableFlowContext implements FlowContext {
     }
     const recorded = this.match(ref, "inline", name, args);
     if (recorded?.completed_at) {
-      return this.outcome(recorded, name);
+      return replayed(recorded);
     }
+    return { start: () => this.startInline(ref, name, fn, args, input, recorded, retry) };
+  }
 
-    // Failed attempts from earlier workflow attempts count toward the limit.
-    // An open step with no failures lost its first attempt to a crash, so
-    // count that attempt too.
-    const failures = recorded ? (this.attempts.get(ref.seq) ?? []) : [];
-    let attempt = recorded ? Math.max(failures.length, 1) : 0;
-
+  /** Record the step's start, then run it here. */
+  private async startInline(
+    ref: StepKey,
+    name: string,
+    fn: (...args: unknown[]) => unknown,
+    args: unknown[],
+    input: string,
+    recorded: StepRecord | undefined,
+    retry: Retry | undefined,
+  ): Promise<Resolved> {
     if (!recorded) {
       const started = await this.udsClient.stepStart({
         step_key: ref,
@@ -352,11 +338,29 @@ export class DurableFlowContext implements FlowContext {
       });
       if (!started.applied && started.step) {
         this.check(ref, started.step, "inline", name, args);
-        if (started.step.completed_at) {
-          return this.outcome(started.step, name);
+        const step = started.step;
+        if (step.completed_at) {
+          return { running: Promise.resolve(async () => settlementOf(step, name)) };
         }
       }
     }
+    return { running: this.runInline(ref, name, fn, args, recorded, retry) };
+  }
+
+  /** Run the step, and return how to record its outcome. */
+  private async runInline(
+    ref: StepKey,
+    name: string,
+    fn: (...args: unknown[]) => unknown,
+    args: unknown[],
+    recorded: StepRecord | undefined,
+    retry: Retry | undefined,
+  ): Promise<RecordInline> {
+    // Failed attempts from earlier workflow attempts count toward the limit.
+    // An open step with no failures lost its first attempt to a crash, so
+    // count that attempt too.
+    const failures = recorded ? (this.attempts.get(ref.seq) ?? []) : [];
+    let attempt = recorded ? Math.max(failures.length, 1) : 0;
 
     const maxAttempts = (retry?.maxRetries ?? 0) + 1;
     const lastFailure = failures.at(-1);
@@ -437,35 +441,31 @@ export class DurableFlowContext implements FlowContext {
    * at a new attempt number, with its last recorded error or else the run's
    * error, so later replays don't rerun it.
    */
-  private async failResumedPastRetries(
+  private failResumedPastRetries(
     ref: StepKey,
     name: string,
     attempt: number,
     maxRetries: number,
     lastError?: WireStepError,
-  ): Promise<never> {
+  ): RecordInline {
     const error = new FlowFailedError(
       `ctx.step(${name}) resumed at attempt ${attempt}, past its ${maxRetries} retries`,
     );
     const now = new Date().toISOString();
-    try {
-      await this.failInline(ref, name, {
-        attempt,
-        startedAt: now,
-        endedAt: now,
-        error: lastError ?? StepError.serialize(error),
-      });
-    } catch (e) {
-      // failInline rethrows the error as a StepError, which the flow can
-      // catch. Throw the FlowFailedError instead.
-      if (!(e instanceof StepError)) {
-        throw e;
-      }
-    }
-    throw error;
+    const record = this.failInline(ref, name, {
+      attempt,
+      startedAt: now,
+      endedAt: now,
+      error: lastError ?? StepError.serialize(error),
+    });
+    // The step's own failure would be catchable by the flow; fail the run instead.
+    return async (batch) => {
+      await record(batch);
+      throw error;
+    };
   }
 
-  private failInline(ref: StepKey, name: string, final: FinalAttempt): Promise<unknown> {
+  private failInline(ref: StepKey, name: string, final: FinalAttempt): RecordInline {
     return this.completeInline(
       ref,
       name,
@@ -484,32 +484,29 @@ export class DurableFlowContext implements FlowContext {
     );
   }
 
-  /** Record a step's outcome. result is what a replay will see for it. */
-  private async completeInline(
+  /**
+   * Record a step's outcome. result is what a replay will see for it. A first
+   * run goes through the same encoding, so it sees exactly what a replay would.
+   */
+  private completeInline(
     ref: StepKey,
     name: string,
     outcome: StepOutcome,
     result: Outcome,
-  ): Promise<unknown> {
-    const completed = await this.udsClient.stepComplete({
-      session_id: this.sessionId,
-      key: ref,
-      outcome,
-    });
-    // A losing write adopts the outcome that won.
-    return this.outcome(!completed.applied && completed.outcome ? completed.outcome : result, name);
-  }
-
-  /**
-   * Return a recorded output or rethrow a recorded error. A first run goes
-   * through the same encoding, so it sees exactly what a replay would.
-   */
-  private outcome(record: Outcome, name?: string): unknown {
-    const settlement = settlementOf(record, name);
-    if ("error" in settlement) {
-      throw settlement.error;
-    }
-    return settlement.value;
+  ): RecordInline {
+    return async (batch) => {
+      const completed = await this.udsClient.stepComplete({
+        session_id: this.sessionId,
+        key: ref,
+        outcome,
+        completion_batch: batch,
+      });
+      // A losing write adopts the outcome that won.
+      return settlementOf(
+        !completed.applied && completed.outcome ? completed.outcome : result,
+        name,
+      );
+    };
   }
 
   /** The recorded step for this call, after checking that it matches. */

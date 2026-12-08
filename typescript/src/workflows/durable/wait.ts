@@ -18,7 +18,13 @@ export function settlementOf(
     : { value: decodeOutput(outcome.output) };
 }
 
-export type Resolved = { finished: Settlement } | { target: WaitTarget };
+/** Records a finished inline step in a completion batch, and returns what it settles with. */
+export type RecordInline = (batch: number) => Promise<Settlement>;
+
+export type Resolved =
+  | { target: WaitTarget }
+  /** An inline step running here. It settles once the flow is blocked and it's recorded. */
+  | { running: Promise<RecordInline> };
 
 export interface FinishedStep {
   seq: number;
@@ -27,8 +33,6 @@ export interface FinishedStep {
 
 /** `finished` settles together, in seq order. */
 export type WaitResult = { action: "done"; finished: FinishedStep[] } | { action: "suspending" };
-
-export type WaitForAny = (targets: WaitTarget[]) => Promise<WaitResult>;
 
 /** `batch` is recorded on each step the wait completes, as its completion_batch. */
 export type WaitForBatch = (targets: WaitTarget[], batch: number) => Promise<WaitResult>;
