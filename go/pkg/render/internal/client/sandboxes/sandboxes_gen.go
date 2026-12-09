@@ -663,6 +663,12 @@ type SandboxCredentialVersion struct {
 
 // SandboxDetailResponse defines model for sandboxDetailResponse.
 type SandboxDetailResponse struct {
+	// ConnectHost The host of the URIs that the connect endpoints return. Run and file transfer requests for this sandbox go here, so a client can open a connection to it while the sandbox starts.
+	//
+	//
+	// Example: sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com
+	ConnectHost *string `json:"connectHost,omitempty"`
+
 	// CreatedAt The timestamp when the sandbox was created, in ISO 8601 format.
 	//
 	// Example: 2026-04-01T18:30:00Z

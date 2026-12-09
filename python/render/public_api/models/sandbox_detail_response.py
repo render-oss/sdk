@@ -44,6 +44,9 @@ class SandboxDetailResponse:
         shared_filesystems (list[SandboxSharedFilesystem] | Unset): Shared filesystems mounted in the sandbox. Absent
             when there are none.
         exposed_ports (list[SandboxExposedPort] | Unset):
+        connect_host (str | Unset): The host of the URIs that the connect endpoints return. Run and file transfer
+            requests for this sandbox go here, so a client can open a connection to it while the sandbox starts.
+             Example: sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com.
     """
 
     id: str
@@ -59,6 +62,7 @@ class SandboxDetailResponse:
     terminated_at: datetime.datetime | None | Unset = UNSET
     shared_filesystems: list[SandboxSharedFilesystem] | Unset = UNSET
     exposed_ports: list[SandboxExposedPort] | Unset = UNSET
+    connect_host: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -112,6 +116,8 @@ class SandboxDetailResponse:
                 componentsschemassandbox_exposed_ports_item = componentsschemassandbox_exposed_ports_item_data.to_dict()
                 exposed_ports.append(componentsschemassandbox_exposed_ports_item)
 
+        connect_host = self.connect_host
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -136,6 +142,8 @@ class SandboxDetailResponse:
             field_dict["sharedFilesystems"] = shared_filesystems
         if exposed_ports is not UNSET:
             field_dict["exposedPorts"] = exposed_ports
+        if connect_host is not UNSET:
+            field_dict["connectHost"] = connect_host
 
         return field_dict
 
@@ -221,6 +229,8 @@ class SandboxDetailResponse:
 
                 exposed_ports.append(componentsschemassandbox_exposed_ports_item)
 
+        connect_host = d.pop("connectHost", UNSET)
+
         sandbox_detail_response = cls(
             id=id,
             status=status,
@@ -235,6 +245,7 @@ class SandboxDetailResponse:
             terminated_at=terminated_at,
             shared_filesystems=shared_filesystems,
             exposed_ports=exposed_ports,
+            connect_host=connect_host,
         )
 
         sandbox_detail_response.additional_properties = d

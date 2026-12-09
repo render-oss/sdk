@@ -331,6 +331,42 @@ func TestSandboxNetworkPolicyCreate(t *testing.T) {
 	}
 }
 
+func TestSandboxCreateWarmsConnectHost(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	warmed := make(chan string, 1)
+	proxy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		warmed <- r.URL.Path
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+	// Exec sends its requests with http.DefaultClient, so the warm-up must use
+	// it too for exec to reuse the connection.
+	defaultClient := http.DefaultClient
+	http.DefaultClient = proxy.Client()
+	defer func() { http.DefaultClient = defaultClient }()
+	created := strings.Replace(sandboxJSON, `"id":"sbx-1"`,
+		`"id":"sbx-1","connectHost":"`+strings.TrimPrefix(proxy.URL, "https://")+`"`, 1)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(created))
+	}))
+	defer api.Close()
+	client, err := NewClient(WithToken("test"), WithBaseURL(api.URL), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+
+	_, err = client.Sandboxes.Create(context.Background(), CreateSandboxParams{})
+	require.NoError(t, err)
+
+	select {
+	case path := <-warmed:
+		require.Equal(t, "/warmup", path)
+	case <-time.After(time.Minute):
+		t.Fatal("Create did not send a warm-up request to the connect host")
+	}
+}
+
 func TestSandboxName(t *testing.T) {
 	named := strings.Replace(sandboxJSON, `"id":"sbx-1"`, `"id":"sbx-1","name":"my-agent"`, 1)
 	t.Setenv(UseLocalDev, "")

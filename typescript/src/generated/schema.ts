@@ -1594,6 +1594,11 @@ export interface components {
         sandboxDetailResponse: components["schemas"]["sandbox"] & {
             /** @description The exposed ports and their URLs, present when the workspace can use sandbox ingress. */
             exposedPorts?: components["schemas"]["sandboxExposedPorts"];
+            /**
+             * @description The host of the URIs that the connect endpoints return. Run and file transfer requests for this sandbox go here, so a client can open a connection to it while the sandbox starts.
+             * @example sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com
+             */
+            connectHost?: string;
         };
         /** @example sfs-cph1rs3idesc73a2b2mg */
         sharedFilesystemId: string;

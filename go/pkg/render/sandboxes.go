@@ -370,6 +370,24 @@ func (s *SandboxClient) Create(ctx context.Context, params CreateSandboxParams) 
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected response format")
 	}
+	// Connect to the sandbox's proxy host while the sandbox starts. The first
+	// request to a new host is slow, and exec reuses the open connection.
+	if host := resp.JSON201.ConnectHost; host != nil && *host != "" {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+*host+"/warmup", nil)
+			if err != nil {
+				return
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return
+			}
+			_, _ = io.Copy(io.Discard, res.Body)
+			_ = res.Body.Close()
+		}()
+	}
 	return toSandboxDetail(*resp.JSON201), nil
 }
 
