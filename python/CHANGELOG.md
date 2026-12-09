@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.14.0] - 2026-12-08
+
+### Added
+
+- (Workflows) `await ctx.sleep(duration)` pauses a flow for 5 seconds to 30 days. It takes a `timedelta` or a string with a whole number and one unit (`ms`, `s`, `m`, `h` or `d`), such as `"90m"`. A string in another form, or a duration outside that range, raises `ValueError`. While the sleep runs, the attempt can suspend, and the flow resumes in a new attempt that replays it from the top.
+- (Workflows) `await ctx.invoke(task, *args)` runs a registered task as its own task run and returns its result. The task starts when `invoke` is called, so await the result before the next `ctx` call. It raises `StepError` if the task fails for good. Keyword inputs aren't supported.
+- (Workflows) `ctx.step()` accepts an `async def` function. Async steps in one attempt share an event loop, so a loop-bound client can be reused across them.
+- (Workflows) `FlowSuspended`, which `ctx` calls raise when the attempt suspends. It is a `BaseException`, so `except Exception` doesn't catch it. Let it propagate.
+- (REST API) `stop_sandbox_execution` stops a sandbox execution. `connect_sandbox_run` accepts `ConnectSandboxRunOperation.SESSION`.
+
+### Changed
+
+- **Breaking:** (Workflows) Flows must be `async def` and await every `ctx` call, for example `await ctx.step(...)`. `@app.flow` raises `ValueError` for a sync flow, with a message that says how to migrate. Before, flows had to be sync.
+- (Workflows) A flow runs one `ctx` call at a time. A `ctx` call made while another is open, such as from `asyncio.gather`, `asyncio.TaskGroup` or `create_task`, fails the run.
+- (Workflows) Flows drop the payloads of replayed steps as replay moves past them, so long flows with large step payloads use less memory.
+
+### Fixed
+
+- (Workflows) A task that returns a one-item list, such as `["only"]`, now reads back as that list from a subtask call or `ctx.invoke`, not as the bare item. A Python task's list result now shows as `[[1, 2]]` in the run's `results`, as a TypeScript task's already does.
+- (REST API) `ExecutionOperation` accepts `session`, so `retrieve_sandbox_execution` and `list_sandbox_executions` parse a session execution instead of raising `ValueError`.
+- (REST API) `AuditLogEvent` accepts `CreateSandboxCredentialEvent`, `UpdateSandboxCredentialEvent`, `DeleteSandboxCredentialEvent` and `RestoreSandboxCredentialEvent`, so `list_owner_audit_logs` and `list_organization_audit_logs` parse those events instead of raising `ValueError`.
+
 ## [1.13.0] - 2026-12-03
 
 ### Added
