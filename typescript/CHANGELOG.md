@@ -4,6 +4,16 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.15.0] - 2026-12-08
+
+### Changed
+
+- (Workflows) A flow can run `ctx.step` calls in parallel. Make several `ctx` calls before you await them, for example with `Promise.all` or `Promise.race`, and a replay settles them in the order they finished. Before, a `ctx` call made while an inline step ran failed the run with a `FlowFailedError`.
+
+### Fixed
+
+- (Workflows) A flow that races or fans out over `ctx.sleep` and `ctx.invoke` calls replays them in the order they completed. Before, its replay could take a different branch and fail with a `DeterminismError`.
+
 ## [1.14.0] - 2026-12-07
 
 ### Added
