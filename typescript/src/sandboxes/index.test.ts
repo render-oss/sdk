@@ -102,17 +102,18 @@ type MockResult = {
   statusText?: string;
   error?: unknown;
   data?: unknown;
+  headers?: Record<string, string>;
 };
 
 function mockApiClient(
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
-  { status, statusText, error, data }: MockResult,
+  { status, statusText, error, data, headers }: MockResult,
 ): Client<paths> {
   return {
     [method]: vi.fn().mockResolvedValue({
       data,
       error,
-      response: new Response(null, { status, statusText }),
+      response: new Response(null, { status, statusText, headers }),
     }),
   } as unknown as Client<paths>;
 }
@@ -4425,5 +4426,44 @@ describe("sandbox_group_suspended", () => {
     expect(error).toBeInstanceOf(SandboxGroupSuspendedError);
     expect(error).toBeInstanceOf(ClientError);
     expect(error).toMatchObject({ statusCode: 409, code: "sandbox_group_suspended" });
+  });
+});
+
+describe("response headers on errors", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the request ID when a 404 becomes SandboxSnapshotNotFoundError", async () => {
+    const apiClient = mockApiClient("GET", {
+      status: 404,
+      error: { message: "not found" },
+      headers: { "render-request-id": "req-1" },
+    });
+    const client = new SandboxesClient(apiClient, "tea-default");
+
+    const error = await client.snapshots
+      .get({ sandboxGroupId: "sbg-123", snapshotId: "snp-1" })
+      .catch((err) => err);
+
+    expect(error).toBeInstanceOf(SandboxSnapshotNotFoundError);
+    expect(error.requestId).toBe("req-1");
+  });
+
+  it("carries the edge proxy's Rndr-ID on a failed exec", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("unavailable", {
+        status: 503,
+        headers: { "Rndr-ID": "rndr-1", "Retry-After": "3" },
+      }),
+    );
+    const client = new SandboxesClient(mockApiClientWithConnectResponse());
+
+    const error = await collectOpenExec(client, "sbx-123", "echo hi", "tea-test").catch(
+      (err) => err,
+    );
+
+    expect(error).toBeInstanceOf(ServerError);
+    expect(error).toMatchObject({ requestId: "rndr-1", retryAfter: 3 });
   });
 });

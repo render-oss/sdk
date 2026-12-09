@@ -3,14 +3,17 @@ from __future__ import annotations
 import functools
 import json
 import logging
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import httpx2
 
 from render.client.errors import (
     ClientError,
+    RateLimit,
     RateLimitError,
     RenderError,
     ServerError,
@@ -23,6 +26,51 @@ if TYPE_CHECKING:
     from render.public_api.models.error import Error
 
 logger = logging.getLogger(__name__)
+
+
+def error_context(headers: Mapping[str, str]) -> dict[str, Any]:
+    """The request ID, Retry-After and rate limit from an error response's
+    headers, as keyword arguments for ClientError and ServerError.
+
+    Calls to a sandbox don't pass through the API, so they carry the edge
+    proxy's Rndr-ID instead of render-request-id. The API sends the three
+    RateLimit-* headers together, so one stands for all."""
+
+    def int_or_zero(value: str | None) -> int:
+        # A RateLimit-* header that isn't an integer reads as 0, as in Go.
+        try:
+            return int(value) if value is not None else 0
+        except ValueError:
+            return 0
+
+    retry_after = headers.get("Retry-After")
+    limit = headers.get("RateLimit-Limit")
+    return {
+        "request_id": headers.get("render-request-id") or headers.get("Rndr-ID"),
+        "retry_after": _retry_after_seconds(retry_after),
+        "rate_limit": RateLimit(
+            limit=int_or_zero(limit),
+            remaining=int_or_zero(headers.get("RateLimit-Remaining")),
+            reset=int_or_zero(headers.get("RateLimit-Reset")),
+        )
+        if limit is not None
+        else None,
+    }
+
+
+def _retry_after_seconds(value: str | None) -> int | None:
+    """Retry-After is either a number of seconds or an HTTP date to wait until."""
+    if value is None:
+        return None
+    if value.isdigit():
+        return int(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return max(0, int((retry_at - datetime.now(timezone.utc)).total_seconds()))
 
 
 def handle_http_error(response: httpx2.Response, operation: str) -> None:
@@ -56,12 +104,13 @@ def handle_http_error(response: httpx2.Response, operation: str) -> None:
             f"{base_message}: {error_message}" if error_message else base_message
         )
 
+        context = error_context(response.headers)
         if response.status_code == 429:
-            raise RateLimitError(full_message, status_code=429)
+            raise RateLimitError(full_message, status_code=429, **context)
         if 400 <= response.status_code < 500:
-            raise ClientError(full_message, status_code=response.status_code)
+            raise ClientError(full_message, status_code=response.status_code, **context)
         elif response.status_code >= 500:
-            raise ServerError(full_message)
+            raise ServerError(full_message, **context)
 
 
 def storage_error_message(status_code: int) -> str:
@@ -207,12 +256,15 @@ def handle_api_error(
         full_message = f"{operation} failed: {message}"
 
     if response.status_code:
+        context = error_context(response.headers)
         if response.status_code == 429:
-            raise RateLimitError(full_message, code=code, status_code=429)
+            raise RateLimitError(full_message, code=code, status_code=429, **context)
         if response.status_code >= 400 and response.status_code < 500:
-            raise ClientError(full_message, code=code, status_code=response.status_code)
+            raise ClientError(
+                full_message, code=code, status_code=response.status_code, **context
+            )
         elif response.status_code >= 500:
-            raise ServerError(full_message)
+            raise ServerError(full_message, **context)
     else:
         raise ClientError(full_message, code=code)
 

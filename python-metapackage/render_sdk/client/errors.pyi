@@ -18,6 +18,7 @@ from render.client.errors import (
     FlowUnreachableError as FlowUnreachableError,
     Literal as Literal,
     PurgedStepError as PurgedStepError,
+    RateLimit as RateLimit,
     RateLimitError as RateLimitError,
     RenderError as RenderError,
     ResponseParseError as ResponseParseError,
@@ -30,4 +31,5 @@ from render.client.errors import (
     TerminalFlowError as TerminalFlowError,
     TimeoutError as TimeoutError,
     _public_limit_code as _public_limit_code,
+    dataclass as dataclass,
 )

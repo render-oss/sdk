@@ -386,6 +386,7 @@ def mock_httpx_stream(mocker):
 
     mock_response = mocker.Mock()
     mock_response.status_code = 200
+    mock_response.headers = {}
     mock_response.aiter_bytes = aiter_bytes
 
     stream_cm = mocker.AsyncMock()

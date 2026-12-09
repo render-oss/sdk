@@ -97,7 +97,7 @@ func (s *SandboxClient) CopyTo(ctx context.Context, sandboxID, localPath, remote
 	// of the SDK, so pinning the exact code would break on a benign change.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		respBody, _ := io.ReadAll(resp.Body)
-		return sandboxHTTPError(sandboxID, resp.StatusCode, respBody, "upload")
+		return sandboxHTTPError(sandboxID, resp, respBody, "upload")
 	}
 	return nil
 }
@@ -138,7 +138,7 @@ func (s *SandboxClient) CopyFrom(ctx context.Context, sandboxID, remotePath, loc
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		respBody, _ := io.ReadAll(resp.Body)
-		return "", sandboxHTTPError(sandboxID, resp.StatusCode, respBody, "download")
+		return "", sandboxHTTPError(sandboxID, resp, respBody, "download")
 	}
 	// The transport strips Content-Encoding after decoding gzip, so anything
 	// left is a coding nobody undid, and writing it would corrupt the file.
@@ -178,7 +178,7 @@ func (s *SandboxClient) mintFileToken(ctx context.Context, sandboxID, operation,
 		return nil, fmt.Errorf("failed to connect sandbox files: %w", err)
 	}
 	if resp.StatusCode() >= 400 {
-		return nil, sandboxHTTPError(sandboxID, resp.StatusCode(), resp.Body, operation)
+		return nil, sandboxHTTPError(sandboxID, resp.HTTPResponse, resp.Body, operation)
 	}
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected response format")

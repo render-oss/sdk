@@ -57,7 +57,7 @@ func (s *SharedFilesystemClient) Create(ctx context.Context, params CreateShared
 	case 200:
 		filesystem = resp.JSON200
 	default:
-		return nil, apiError("create shared filesystem", resp.StatusCode(), resp.Body)
+		return nil, apiError("create shared filesystem", resp.HTTPResponse, resp.Body)
 	}
 	if filesystem == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -76,7 +76,7 @@ func (s *SharedFilesystemClient) List(ctx context.Context) ([]SharedFilesystem, 
 		return nil, fmt.Errorf("failed to make list shared filesystems request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, apiError("list shared filesystems", resp.StatusCode(), resp.Body)
+		return nil, apiError("list shared filesystems", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")

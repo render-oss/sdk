@@ -160,6 +160,7 @@ from render.sandbox.api import (
     delete_sandbox_group_credential as delete_sandbox_group_credential,
     delete_sandbox_snapshot as delete_sandbox_snapshot,
     disposition_filename as disposition_filename,
+    error_context as error_context,
     expose_sandbox_port as expose_sandbox_port,
     handle_api_error as handle_api_error,
     handle_http_errors as handle_http_errors,

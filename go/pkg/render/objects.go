@@ -51,7 +51,7 @@ func (o *ObjectAPI) GetUploadURL(ctx context.Context, ownerID string, region Reg
 	}
 
 	if resp.StatusCode() != 200 {
-		return nil, apiError("get upload URL", resp.StatusCode(), resp.Body)
+		return nil, apiError("get upload URL", resp.HTTPResponse, resp.Body)
 	}
 
 	if resp.JSON200 == nil {
@@ -74,7 +74,7 @@ func (o *ObjectAPI) GetDownloadURL(ctx context.Context, ownerID string, region R
 	}
 
 	if resp.StatusCode() != 200 {
-		return nil, apiError("get download URL", resp.StatusCode(), resp.Body)
+		return nil, apiError("get download URL", resp.HTTPResponse, resp.Body)
 	}
 
 	if resp.JSON200 == nil {
@@ -96,7 +96,7 @@ func (o *ObjectAPI) Delete(ctx context.Context, ownerID string, region Region, k
 	}
 
 	if resp.StatusCode() != 204 {
-		return apiError("delete object", resp.StatusCode(), resp.Body)
+		return apiError("delete object", resp.HTTPResponse, resp.Body)
 	}
 
 	return nil
@@ -112,7 +112,7 @@ func (o *ObjectAPI) ListObjects(ctx context.Context, ownerID string, region Regi
 	}
 
 	if resp.StatusCode() != 200 {
-		return nil, apiError("list objects", resp.StatusCode(), resp.Body)
+		return nil, apiError("list objects", resp.HTTPResponse, resp.Body)
 	}
 
 	if resp.JSON200 == nil {

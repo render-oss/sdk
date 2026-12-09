@@ -1,9 +1,19 @@
 import json
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from http import HTTPStatus
 
 import httpx2
 import pytest
 
-from render.client.errors import ClientError, RenderError, ServerError, TimeoutError
+from render.client.errors import (
+    ClientError,
+    RateLimit,
+    RateLimitError,
+    RenderError,
+    ServerError,
+    TimeoutError,
+)
 from render.client.util import (
     _handle_wrapper_exception,
     handle_api_error,
@@ -393,3 +403,89 @@ class TestHandleStorageHttpError:
         response = httpx2.Response(status_code=200, text="OK")
         # Should not raise
         handle_storage_http_error(response, "download object")
+
+
+_RATE_LIMITED_HEADERS = {
+    "render-request-id": "req-1",
+    "Retry-After": "7",
+    "RateLimit-Limit": "100",
+    "RateLimit-Remaining": "0",
+    "RateLimit-Reset": "7",
+}
+
+
+def _raise_from_http_error(status_code: int) -> None:
+    response = httpx2.Response(status_code, text="error", headers=_RATE_LIMITED_HEADERS)
+    handle_http_error(response, "API request")
+
+
+def _raise_from_api_error(status_code: int) -> None:
+    response = Response(
+        status_code=HTTPStatus(status_code),
+        content=b"",
+        headers=httpx2.Headers(_RATE_LIMITED_HEADERS),
+        parsed=Error(message="error"),
+    )
+    handle_api_error(response, "API request")
+
+
+@pytest.mark.parametrize("raise_error", [_raise_from_http_error, _raise_from_api_error])
+@pytest.mark.parametrize(
+    ("status_code", "error_type"), [(429, RateLimitError), (503, ServerError)]
+)
+def test_error_handlers_carry_the_response_headers(
+    raise_error, status_code, error_type
+):
+    with pytest.raises(error_type) as excinfo:
+        raise_error(status_code)
+    assert excinfo.value.request_id == "req-1"
+    assert excinfo.value.retry_after == 7
+    assert excinfo.value.rate_limit == RateLimit(limit=100, remaining=0, reset=7)
+
+
+def test_error_handlers_leave_absent_headers_unset():
+    response = httpx2.Response(429, text="error")
+
+    with pytest.raises(RateLimitError) as excinfo:
+        handle_http_error(response, "API request")
+    assert excinfo.value.request_id is None
+    assert excinfo.value.retry_after is None
+    assert excinfo.value.rate_limit is None
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [(timedelta(seconds=120), (119, 120)), (timedelta(seconds=-60), (0, 0))],
+)
+def test_error_handlers_convert_a_date_retry_after_to_seconds(offset, expected):
+    retry_at = format_datetime(datetime.now(timezone.utc) + offset, usegmt=True)
+    response = httpx2.Response(503, text="error", headers={"Retry-After": retry_at})
+
+    with pytest.raises(ServerError) as excinfo:
+        handle_http_error(response, "API request")
+    assert expected[0] <= excinfo.value.retry_after <= expected[1]
+
+
+def test_retry_after_unknown_zone_is_utc():
+    # "-0000" means no zone (RFC 5322); it parses to a naive datetime.
+    retry_at = format_datetime(
+        datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=120)
+    )
+    assert retry_at.endswith("-0000")  # guard: the header really has no zone
+    response = httpx2.Response(503, text="error", headers={"Retry-After": retry_at})
+
+    with pytest.raises(ServerError) as excinfo:
+        handle_http_error(response, "API request")
+    assert 119 <= excinfo.value.retry_after <= 120
+
+
+def test_error_handlers_read_malformed_rate_limit_headers_as_zero():
+    response = httpx2.Response(
+        503,
+        text="error",
+        headers={"RateLimit-Limit": "lots"},
+    )
+
+    with pytest.raises(ServerError) as excinfo:
+        handle_http_error(response, "API request")
+    assert excinfo.value.rate_limit == RateLimit(limit=0, remaining=0, reset=0)

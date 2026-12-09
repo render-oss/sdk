@@ -339,7 +339,7 @@ describe("ObjectClient", () => {
     const mockApiError = (status: number, message?: string) => ({
       data: undefined,
       error: message ? { message } : {},
-      response: { status } as Response,
+      response: new Response(null, { status }),
     });
 
     const presignApiCases: [number, typeof ClientError | typeof ServerError, string][] = [

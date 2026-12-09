@@ -79,11 +79,15 @@ function flowRunDetails(status: string) {
 }
 
 function ok(data?: unknown) {
-  return { data, error: undefined, response: { status: 200 } };
+  return { data, error: undefined, response: new Response(null, { status: 200 }) };
 }
 
 function apiError(status: number) {
-  return { data: undefined, error: { message: "nope", id: "err-1" }, response: { status } };
+  return {
+    data: undefined,
+    error: { message: "nope", id: "err-1" },
+    response: new Response(null, { status }),
+  };
 }
 
 // Builds a client whose API calls all succeed; each test overrides only the calls it cares about.
@@ -124,7 +128,7 @@ describe("WorkflowsClient", () => {
         POST: vi.fn().mockResolvedValue({
           data: { id: "run-456" },
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -140,7 +144,7 @@ describe("WorkflowsClient", () => {
         POST: vi.fn().mockResolvedValue({
           data: { id: "run-456" },
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -158,7 +162,7 @@ describe("WorkflowsClient", () => {
         POST: vi.fn().mockResolvedValue({
           data: { id: "run-456" },
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -199,7 +203,7 @@ describe("WorkflowsClient", () => {
         POST: vi.fn().mockResolvedValue({
           data: { id: "run-456" },
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -218,7 +222,7 @@ describe("WorkflowsClient", () => {
         POST: vi.fn().mockResolvedValue({
           data: { id: "run-456" },
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -240,7 +244,7 @@ describe("WorkflowsClient", () => {
       const mockApiClient = {
         DELETE: vi.fn().mockResolvedValue({
           error: undefined,
-          response: { status: 200 },
+          response: new Response(null, { status: 200 }),
         }),
       } as unknown as Client<paths>;
 
@@ -258,7 +262,7 @@ describe("WorkflowsClient", () => {
       const mockApiClient = {
         GET: vi.fn().mockResolvedValue({
           error: { message: "Internal error" },
-          response: { status: 500 },
+          response: new Response(null, { status: 500 }),
         }),
       } as unknown as Client<paths>;
 
@@ -274,7 +278,7 @@ describe("WorkflowsClient", () => {
       const mockApiClient = {
         GET: vi.fn().mockResolvedValue({
           error: { message: "Not found" },
-          response: { status: 404 },
+          response: new Response(null, { status: 404 }),
         }),
       } as unknown as Client<paths>;
 
@@ -292,7 +296,7 @@ describe("WorkflowsClient", () => {
       const mockApiClient = {
         GET: vi.fn().mockResolvedValue({
           error: { message: "Bad request" },
-          response: { status: 400 },
+          response: new Response(null, { status: 400 }),
         }),
       } as unknown as Client<paths>;
 

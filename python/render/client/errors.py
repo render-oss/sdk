@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,6 +18,18 @@ class RenderError(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class RateLimit:
+    """A rate limit as the API reported it in the RateLimit-* headers.
+
+    limit is how many requests the window allows, remaining is how many are
+    left in it, and reset is how many seconds until it resets."""
+
+    limit: int
+    remaining: int
+    reset: int
+
+
 class ClientError(RenderError):
     """Exception for client errors. This is returned when
     the client makes a request to the API and the API returns a 4xx error.
@@ -24,7 +37,12 @@ class ClientError(RenderError):
     status_code is the HTTP status, or None when the error did not come from
     an HTTP response. json_body is the decoded JSON error body, or None when
     the API didn't send a JSON object. Callers read the fields their API
-    defines from it."""
+    defines from it.
+
+    request_id identifies the request for Render support. retry_after is how
+    many seconds the API asked you to wait before retrying. rate_limit is your
+    rate limit as of the response. Each is None when the response didn't
+    carry it."""
 
     def __init__(
         self,
@@ -32,6 +50,9 @@ class ClientError(RenderError):
         code: str | None = None,
         status_code: int | None = None,
         json_body: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        retry_after: int | None = None,
+        rate_limit: RateLimit | None = None,
     ) -> None:
         super().__init__(*args)
         # Set by callers that parse the error themselves, e.g. the public API
@@ -39,6 +60,9 @@ class ClientError(RenderError):
         self._code = code
         self.status_code = status_code
         self.json_body = json_body
+        self.request_id = request_id
+        self.retry_after = retry_after
+        self.rate_limit = rate_limit
 
     @property
     def code(self) -> str | None:
@@ -66,9 +90,21 @@ class TimeoutError(RenderError):
 
 class ServerError(RenderError):
     """Exception for server errors. This is returned when the
-    client makes a request to the API and the API returns a 5xx error."""
+    client makes a request to the API and the API returns a 5xx error.
 
-    pass
+    request_id, retry_after and rate_limit are as on ClientError."""
+
+    def __init__(
+        self,
+        *args: object,
+        request_id: str | None = None,
+        retry_after: int | None = None,
+        rate_limit: RateLimit | None = None,
+    ) -> None:
+        super().__init__(*args)
+        self.request_id = request_id
+        self.retry_after = retry_after
+        self.rate_limit = rate_limit
 
 
 class ResponseParseError(RenderError):

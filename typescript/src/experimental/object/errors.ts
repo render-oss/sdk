@@ -1,4 +1,5 @@
 import { ClientError, ServerError } from "../../errors.js";
+import { errorContext } from "../../utils/http.js";
 
 function errorDetailForStatus(status: number): string {
   if (status === 400) return "bad request";
@@ -25,8 +26,11 @@ export function throwObjectApiError(
   const status = response.status;
   const detail = error.message ?? errorDetailForStatus(status);
   const message = `${operation} with status ${status}: ${detail}`;
-  if (status >= 500) throw new ServerError(message, status, error);
-  throw new ClientError(message, status, error);
+  const apiError =
+    status >= 500
+      ? new ServerError(message, status, error)
+      : new ClientError(message, status, error);
+  throw Object.assign(apiError, errorContext(response.headers));
 }
 
 /**

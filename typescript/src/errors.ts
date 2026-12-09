@@ -25,9 +25,28 @@ export class TaskRunError extends RenderError {
 }
 
 /**
+ * A rate limit as the API reported it in the RateLimit-* headers
+ */
+export interface RateLimit {
+  /** How many requests the window allows */
+  limit: number;
+  /** How many requests are left in the window */
+  remaining: number;
+  /** Seconds until the window resets */
+  reset: number;
+}
+
+/**
  * Error for HTTP client errors (4xx)
  */
 export class ClientError extends RenderError {
+  /** Identifies the request for Render support, when the response carried one */
+  requestId?: string;
+  /** Seconds the API asked you to wait before retrying, from Retry-After */
+  retryAfter?: number;
+  /** Your rate limit as of this response, when the response reported one */
+  rateLimit?: RateLimit;
+
   constructor(
     message: string,
     public statusCode: number,
@@ -293,6 +312,13 @@ export class SandboxDownloadError extends RenderError {
 }
 
 export class ServerError extends RenderError {
+  /** Identifies the request for Render support, when the response carried one */
+  requestId?: string;
+  /** Seconds the API asked you to wait before retrying, from Retry-After */
+  retryAfter?: number;
+  /** Your rate limit as of this response, when the response reported one */
+  rateLimit?: RateLimit;
+
   constructor(
     message: string,
     public statusCode: number,

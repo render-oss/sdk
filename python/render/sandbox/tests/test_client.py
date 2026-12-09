@@ -8,7 +8,13 @@ from typing import cast
 import httpx2
 import pytest
 
-from render.client.errors import ClientError, RenderError
+from render.client.errors import (
+    ClientError,
+    RateLimit,
+    RateLimitError,
+    RenderError,
+    ServerError,
+)
 from render.public_api.client import AuthenticatedClient
 from render.public_api.models.error_code import ErrorCode
 from render.sandbox.client import SandboxClient
@@ -2084,3 +2090,85 @@ async def test_copy_to_on_errored_sandbox_raises_sandbox_ended_error(tmp_path):
 
     assert exc_info.value.sandbox_status == "errored"
     assert "sandbox sbx-abc errored at 2026-07-17T00:10:00Z" in str(exc_info.value)
+
+
+_HEADER_CALLS = {
+    "create": lambda client: client.create(),
+    "from_id": lambda client: client.from_id("sbx-123"),
+    "terminate": lambda client: client.terminate("sbx-123"),
+    "snapshots.create": lambda client: client.snapshots.create("sbx-123"),
+    "snapshots.from_id": lambda client: client.snapshots.from_id(
+        sandbox_group_id="sbg-abc", snapshot_id="snp-1"
+    ),
+    "images.from_id": lambda client: client.images.from_id(
+        sandbox_group_id="sbg-abc", image_id="img-1"
+    ),
+    "delete_group": lambda client: client.delete_group("sbg-abc"),
+    "exec": lambda client: _collect(client.exec("sbx-123", "echo hi")),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", _HEADER_CALLS.values(), ids=list(_HEADER_CALLS))
+async def test_a_rate_limited_call_carries_the_response_headers(call):
+    async def handler(request):
+        headers = {
+            "render-request-id": "req-1",
+            "Retry-After": "7",
+            "RateLimit-Limit": "100",
+            "RateLimit-Remaining": "0",
+            "RateLimit-Reset": "7",
+        }
+        return httpx2.Response(429, json={"message": "slow down"}, headers=headers)
+
+    client = _sandbox_client(handler)
+    with pytest.raises(RateLimitError) as exc:
+        await call(client)
+    assert exc.value.request_id == "req-1"
+    assert exc.value.retry_after == 7
+    assert exc.value.rate_limit == RateLimit(limit=100, remaining=0, reset=7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", _HEADER_CALLS.values(), ids=list(_HEADER_CALLS))
+async def test_a_not_found_error_carries_the_request_id(call):
+    async def handler(request):
+        return httpx2.Response(
+            404,
+            json={"message": "not found"},
+            headers={"render-request-id": "req-2"},
+        )
+
+    client = _sandbox_client(handler)
+    with pytest.raises(ClientError) as exc:
+        await call(client)
+    assert exc.value.request_id == "req-2"
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_proxy_error_carries_the_rndr_id(mocker):
+    async def proxy_handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(503, headers={"Rndr-ID": "rndr-1", "Retry-After": "3"})
+
+    client = _sandbox_client(_noop_handler)
+    mocker.patch.object(
+        client.api, "_mint_run_token", new=mocker.AsyncMock(return_value=CONNECT_JSON)
+    )
+    _patch_proxy(mocker, proxy_handler)
+
+    with pytest.raises(ServerError) as exc:
+        await _collect(client.exec("sbx-123", "echo hi"))
+    assert exc.value.request_id == "rndr-1"
+    assert exc.value.retry_after == 3
+
+
+def test_sync_rate_limited_create_carries_the_response_headers():
+    def handler(request):
+        headers = {"render-request-id": "req-1", "Retry-After": "7"}
+        return httpx2.Response(429, json={"message": "slow down"}, headers=headers)
+
+    client = _sync_sandbox_client(handler)
+    with pytest.raises(RateLimitError) as exc:
+        client.create()
+    assert exc.value.request_id == "req-1"
+    assert exc.value.retry_after == 7

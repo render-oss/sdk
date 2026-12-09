@@ -360,12 +360,12 @@ func (s *SandboxClient) Create(ctx context.Context, params CreateSandboxParams) 
 			snapshotRef = params.SnapshotName
 		}
 		if snapshotRef == "" && params.Image != "" {
-			return nil, imageError("create sandbox", params.Image, resp.StatusCode(), resp.Body)
+			return nil, imageError("create sandbox", params.Image, resp.HTTPResponse, resp.Body)
 		}
 		if snapshotRef == "" {
-			return nil, sandboxAPIError("create sandbox", resp.StatusCode(), resp.Body)
+			return nil, sandboxAPIError("create sandbox", resp.HTTPResponse, resp.Body)
 		}
-		return nil, snapshotError("create sandbox", snapshotRef, resp.StatusCode(), resp.Body, false)
+		return nil, snapshotError("create sandbox", snapshotRef, resp.HTTPResponse, resp.Body, false)
 	}
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -385,7 +385,7 @@ func (s *SandboxClient) FromID(ctx context.Context, sandboxID string) (*Sandbox,
 		return nil, fmt.Errorf("failed to make retrieve sandbox request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxHTTPError(sandboxID, resp.StatusCode(), resp.Body, "retrieve sandbox")
+		return nil, sandboxHTTPError(sandboxID, resp.HTTPResponse, resp.Body, "retrieve sandbox")
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -422,7 +422,7 @@ func (s *SandboxClient) List(ctx context.Context, opts *ListSandboxesOptions) (*
 		return nil, fmt.Errorf("failed to make list sandboxes request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("list sandboxes", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("list sandboxes", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -466,7 +466,7 @@ func (s *SandboxClient) ListGroupsPage(ctx context.Context, opts *ListSandboxGro
 		return nil, fmt.Errorf("failed to make list sandbox groups request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("list sandbox groups", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("list sandbox groups", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -495,7 +495,7 @@ func (s *SandboxClient) Terminate(ctx context.Context, sandboxID string) error {
 		return fmt.Errorf("failed to make terminate sandbox request: %w", err)
 	}
 	if resp.StatusCode() >= 300 {
-		return sandboxHTTPError(sandboxID, resp.StatusCode(), resp.Body, "terminate sandbox")
+		return sandboxHTTPError(sandboxID, resp.HTTPResponse, resp.Body, "terminate sandbox")
 	}
 	return nil
 }
@@ -518,7 +518,7 @@ func (s *SandboxClient) Suspend(ctx context.Context, sandboxID string) error {
 		return fmt.Errorf("failed to make suspend sandbox request: %w", err)
 	}
 	if resp.StatusCode() >= 300 {
-		return sandboxHTTPError(sandboxID, resp.StatusCode(), resp.Body, "suspend sandbox")
+		return sandboxHTTPError(sandboxID, resp.HTTPResponse, resp.Body, "suspend sandbox")
 	}
 	return nil
 }
@@ -547,7 +547,7 @@ func (s *SandboxClient) exec(ctx context.Context, sandboxID, command string, yie
 		return fmt.Errorf("failed to connect sandbox run: %w", err)
 	}
 	if mint.StatusCode() >= 400 {
-		return sandboxHTTPError(sandboxID, mint.StatusCode(), mint.Body, "exec")
+		return sandboxHTTPError(sandboxID, mint.HTTPResponse, mint.Body, "exec")
 	}
 	if mint.JSON201 == nil {
 		return fmt.Errorf("unexpected response format")
@@ -574,7 +574,7 @@ func (s *SandboxClient) exec(ctx context.Context, sandboxID, command string, yie
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(resp.Body)
-		return sandboxHTTPError(sandboxID, resp.StatusCode, body, "exec")
+		return sandboxHTTPError(sandboxID, resp, body, "exec")
 	}
 
 	var readErr error
@@ -671,7 +671,7 @@ func (s *SnapshotClient) Create(ctx context.Context, sandboxID string, params Cr
 		return nil, fmt.Errorf("failed to make create snapshot request: %w", err)
 	}
 	if resp.StatusCode() != 202 {
-		return nil, sandboxHTTPError(sandboxID, resp.StatusCode(), resp.Body, "create snapshot")
+		return nil, sandboxHTTPError(sandboxID, resp.HTTPResponse, resp.Body, "create snapshot")
 	}
 	if resp.JSON202 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -688,7 +688,7 @@ func (s *SnapshotClient) FromID(ctx context.Context, sandboxGroupID, snapshotID 
 		return nil, fmt.Errorf("failed to make retrieve snapshot request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, snapshotError("retrieve snapshot", snapshotID, resp.StatusCode(), resp.Body, true)
+		return nil, snapshotError("retrieve snapshot", snapshotID, resp.HTTPResponse, resp.Body, true)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -720,7 +720,7 @@ func (s *SnapshotClient) List(ctx context.Context, sandboxGroupID string, opts *
 		return nil, fmt.Errorf("failed to make list snapshots request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("list snapshots", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("list snapshots", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -747,7 +747,7 @@ func (s *SnapshotClient) Delete(ctx context.Context, sandboxGroupID, snapshotID 
 		return fmt.Errorf("failed to make delete snapshot request: %w", err)
 	}
 	if resp.StatusCode() >= 300 {
-		return snapshotError("delete snapshot", snapshotID, resp.StatusCode(), resp.Body, true)
+		return snapshotError("delete snapshot", snapshotID, resp.HTTPResponse, resp.Body, true)
 	}
 	return nil
 }
@@ -881,10 +881,10 @@ var sandboxErrorsByCode = map[string]error{
 }
 
 // sandboxAPIError wraps the sentinel error for a 4xx whose code it knows.
-func sandboxAPIError(op string, status int, body []byte) error {
-	err := apiError(op, status, body)
+func sandboxAPIError(op string, resp *http.Response, body []byte) error {
+	err := apiError(op, resp, body)
 	sentinel, known := sandboxErrorsByCode[err.Code]
-	isClientError := status >= 400 && status < 500
+	isClientError := resp.StatusCode >= 400 && resp.StatusCode < 500
 	if !known || !isClientError {
 		return err
 	}
@@ -899,25 +899,25 @@ func sandboxAPIError(op string, status int, body []byte) error {
 // snapshotError maps snapshot failures to sentinel errors. pathNamesSnapshot
 // says whether the request path names the snapshot, in which case any 404 is
 // the snapshot's; otherwise only a snapshot_not_found code is.
-func snapshotError(op, snapshotRef string, status int, body []byte, pathNamesSnapshot bool) error {
+func snapshotError(op, snapshotRef string, resp *http.Response, body []byte, pathNamesSnapshot bool) error {
 	code, _ := errorBody(body)
-	if status == 404 && (pathNamesSnapshot || code == snapshotNotFoundCode) {
-		return notFoundError(ErrSnapshotNotFound, snapshotRef, status, body)
+	if resp.StatusCode == 404 && (pathNamesSnapshot || code == snapshotNotFoundCode) {
+		return notFoundError(ErrSnapshotNotFound, snapshotRef, resp, body)
 	}
-	return sandboxAPIError(op, status, body)
+	return sandboxAPIError(op, resp, body)
 }
 
 // sandboxHTTPError maps a failed call to the sandbox (or its token mint).
-func sandboxHTTPError(sandboxID string, status int, body []byte, action string) error {
-	if status == 404 {
+func sandboxHTTPError(sandboxID string, resp *http.Response, body []byte, action string) error {
+	if resp.StatusCode == 404 {
 		// The agent 404s a missing remote path with this code, and the sandbox
 		// is alive when it does. Any other 404 is the sandbox itself being gone.
 		if code, _ := errorBody(body); code == fileNotFoundCode {
-			return notFoundError(ErrSandboxFileNotFound, string(bytes.TrimSpace(body)), status, body)
+			return notFoundError(ErrSandboxFileNotFound, string(bytes.TrimSpace(body)), resp, body)
 		}
-		return notFoundError(ErrSandboxNotFound, sandboxID, status, body)
+		return notFoundError(ErrSandboxNotFound, sandboxID, resp, body)
 	}
-	return sandboxAPIError(action, status, body)
+	return sandboxAPIError(action, resp, body)
 }
 
 // idleTimeout cancels its context when no bytes arrive for sandboxIdleTimeout.
@@ -987,7 +987,7 @@ func (s *SandboxClient) CreateGroup(ctx context.Context, params CreateSandboxGro
 		return nil, fmt.Errorf("failed to create sandbox group: %w", err)
 	}
 	if resp.StatusCode() != 201 {
-		return nil, sandboxAPIError("create sandbox group", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("create sandbox group", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -1002,7 +1002,7 @@ func (s *SandboxClient) GetGroup(ctx context.Context, groupID string) (*SandboxG
 		return nil, fmt.Errorf("failed to retrieve sandbox group: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("retrieve sandbox group", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("retrieve sandbox group", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -1018,7 +1018,7 @@ func (s *SandboxClient) UpdateGroup(ctx context.Context, groupID string, concurr
 		return nil, fmt.Errorf("failed to update sandbox group: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("update sandbox group", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("update sandbox group", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -1037,7 +1037,7 @@ func (s *SandboxClient) DeleteGroup(ctx context.Context, groupID string) error {
 		return fmt.Errorf("failed to delete sandbox group: %w", err)
 	}
 	if resp.StatusCode() != 204 {
-		return sandboxAPIError("delete sandbox group", resp.StatusCode(), resp.Body)
+		return sandboxAPIError("delete sandbox group", resp.HTTPResponse, resp.Body)
 	}
 	return nil
 }
@@ -1051,7 +1051,7 @@ func (s *SandboxClient) SetDefaultGroup(ctx context.Context, groupID string) (*S
 		return nil, fmt.Errorf("failed to set default sandbox group: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("set default sandbox group", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("set default sandbox group", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -1077,7 +1077,7 @@ func (s *SandboxClient) SetGroupEnvironment(ctx context.Context, groupID, enviro
 		return nil, fmt.Errorf("failed to set sandbox group environment: %w", err)
 	}
 	if resp.StatusCode() != 200 && resp.StatusCode() != 201 {
-		return nil, sandboxAPIError("set sandbox group environment", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("set sandbox group environment", resp.HTTPResponse, resp.Body)
 	}
 
 	return s.GetGroup(ctx, groupID)
@@ -1102,7 +1102,7 @@ func (s *SandboxClient) ClearGroupEnvironment(ctx context.Context, groupID strin
 		return nil, fmt.Errorf("failed to clear sandbox group environment: %w", err)
 	}
 	if resp.StatusCode() != 204 {
-		return nil, sandboxAPIError("clear sandbox group environment", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("clear sandbox group environment", resp.HTTPResponse, resp.Body)
 	}
 
 	return s.GetGroup(ctx, groupID)

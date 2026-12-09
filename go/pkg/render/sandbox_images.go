@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"time"
 
@@ -129,7 +130,7 @@ func (s *ImageClient) Import(ctx context.Context, sandboxGroupID string, params 
 		return nil, fmt.Errorf("failed to make import image request: %w", err)
 	}
 	if resp.StatusCode() != 201 {
-		return nil, sandboxAPIError("import image", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("import image", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -145,7 +146,7 @@ func (s *ImageClient) FromID(ctx context.Context, sandboxGroupID, imageID string
 		return nil, fmt.Errorf("failed to make retrieve image request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, imageError("retrieve image", imageID, resp.StatusCode(), resp.Body)
+		return nil, imageError("retrieve image", imageID, resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -162,7 +163,7 @@ func (s *ImageClient) Delete(ctx context.Context, sandboxGroupID, imageID string
 		return fmt.Errorf("failed to make delete image request: %w", err)
 	}
 	if resp.StatusCode() >= 300 {
-		return imageError("delete image", imageID, resp.StatusCode(), resp.Body)
+		return imageError("delete image", imageID, resp.HTTPResponse, resp.Body)
 	}
 	return nil
 }
@@ -190,7 +191,7 @@ func (s *ImageClient) List(ctx context.Context, sandboxGroupID string, opts *Lis
 		return nil, fmt.Errorf("failed to make list images request: %w", err)
 	}
 	if resp.StatusCode() != 200 {
-		return nil, sandboxAPIError("list images", resp.StatusCode(), resp.Body)
+		return nil, sandboxAPIError("list images", resp.HTTPResponse, resp.Body)
 	}
 	if resp.JSON200 == nil {
 		return nil, fmt.Errorf("unexpected response format")
@@ -269,10 +270,10 @@ func toImage(m sandboxes.SandboxBuild) *Image {
 
 // imageError maps image failures to sentinel errors. Only a build_not_found
 // code makes a 404 the image's, since the path also names the sandbox group.
-func imageError(op, imageRef string, status int, body []byte) error {
+func imageError(op, imageRef string, resp *http.Response, body []byte) error {
 	code, _ := errorBody(body)
-	if status == 404 && code == imageNotFoundCode {
-		return notFoundError(ErrImageNotFound, imageRef, status, body)
+	if resp.StatusCode == 404 && code == imageNotFoundCode {
+		return notFoundError(ErrImageNotFound, imageRef, resp, body)
 	}
-	return sandboxAPIError(op, status, body)
+	return sandboxAPIError(op, resp, body)
 }

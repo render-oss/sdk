@@ -2104,7 +2104,11 @@ function getTypedApiError(
   const code = typeof body?.code === "string" ? body.code : undefined;
   const apiError = getApiError(message, response, context, code);
   if (createNotFoundError && apiError instanceof ClientError && apiError.statusCode === 404) {
-    return createNotFoundError(apiError);
+    return Object.assign(createNotFoundError(apiError), {
+      requestId: apiError.requestId,
+      retryAfter: apiError.retryAfter,
+      rateLimit: apiError.rateLimit,
+    });
   }
   return apiError;
 }
@@ -2130,12 +2134,19 @@ function getPortApiError(error: unknown, response: Response, context: string): E
   }
 
   const body = error as { limit?: unknown; usage?: unknown };
-  return new SandboxPortLimitExceededError(
-    apiError.message,
-    apiError.statusCode,
-    typeof body.limit === "number" ? body.limit : undefined,
-    typeof body.usage === "number" ? body.usage : undefined,
-    apiError.response,
-    apiError.code,
+  return Object.assign(
+    new SandboxPortLimitExceededError(
+      apiError.message,
+      apiError.statusCode,
+      typeof body.limit === "number" ? body.limit : undefined,
+      typeof body.usage === "number" ? body.usage : undefined,
+      apiError.response,
+      apiError.code,
+    ),
+    {
+      requestId: apiError.requestId,
+      retryAfter: apiError.retryAfter,
+      rateLimit: apiError.rateLimit,
+    },
   );
 }

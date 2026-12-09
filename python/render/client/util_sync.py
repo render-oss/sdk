@@ -11,6 +11,7 @@ from typing import Any
 
 from render.client.util import (
     _handle_wrapper_exception,
+    error_context,
     handle_api_error,
     handle_http_error,
     handle_httpx_exception,
@@ -26,6 +27,7 @@ __all__ = [
     "retry_with_backoff",
     "handle_http_errors",
     "_handle_wrapper_exception",
+    "error_context",
     "handle_api_error",
     "handle_http_error",
     "handle_httpx_exception",

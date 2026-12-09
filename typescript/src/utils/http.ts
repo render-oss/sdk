@@ -22,11 +22,46 @@ export const getApiError = (
   const statusCode = response.status;
   const errorMessage = `${context}: ${message}`;
 
-  if (statusCode >= 500) {
-    return new ServerError(errorMessage, statusCode, message);
-  }
-  const ErrorClass = clientErrorForCode(code);
-  return new ErrorClass(errorMessage, statusCode, message, code);
+  const error =
+    statusCode >= 500
+      ? new ServerError(errorMessage, statusCode, message)
+      : new (clientErrorForCode(code))(errorMessage, statusCode, message, code);
+  return Object.assign(error, errorContext(response.headers));
+};
+
+/**
+ * The request ID, Retry-After and rate limit from an error response's headers.
+ * Calls to a sandbox don't pass through the API, so they carry the edge
+ * proxy's Rndr-ID instead of render-request-id.
+ */
+export const errorContext = (
+  headers: Headers,
+): Pick<ServerError, "requestId" | "retryAfter" | "rateLimit"> => {
+  // The API sends the three RateLimit-* headers together, so one stands for all.
+  const limit = headers.get("RateLimit-Limit");
+  const retryAfter = headers.get("Retry-After");
+  return {
+    requestId: headers.get("render-request-id") ?? headers.get("Rndr-ID") ?? undefined,
+    retryAfter: retryAfter === null ? undefined : retryAfterSeconds(retryAfter),
+    rateLimit:
+      limit === null
+        ? undefined
+        : {
+            limit: Number(limit),
+            remaining: Number(headers.get("RateLimit-Remaining")),
+            reset: Number(headers.get("RateLimit-Reset")),
+          },
+  };
+};
+
+const DELAY_SECONDS = /^\d+$/;
+
+/** Retry-After is either a number of seconds or an HTTP date to wait until. */
+const retryAfterSeconds = (value: string): number | undefined => {
+  if (DELAY_SECONDS.test(value)) return Number(value);
+  const retryAt = Date.parse(value);
+  if (Number.isNaN(retryAt)) return undefined;
+  return Math.max(0, Math.floor((retryAt - Date.now()) / 1000));
 };
 
 const clientErrorForCode = (code?: string): typeof ClientError => {
