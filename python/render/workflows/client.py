@@ -340,13 +340,8 @@ class UDSClient:
     async def post_callback(self, callback_request: CallbackRequest) -> None:
         """Send a callback to the server."""
         if callback_request.status == Status.SUCCESS:
-            # Wire format expects results to be wrapped in an array.
-            result_array = (
-                [callback_request.result]
-                if not isinstance(callback_request.result, list)
-                else callback_request.result
-            )
-            result_json = json.dumps(result_array).encode()
+            # Always a one-item list, so a list result reads back as the list.
+            result_json = json.dumps([callback_request.result]).encode()
             data = ApiCallbackRequest(
                 complete=TaskComplete(output=base64.b64encode(result_json).decode())
             )

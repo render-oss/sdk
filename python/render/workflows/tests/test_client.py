@@ -6,12 +6,17 @@ from datetime import datetime
 import pytest
 
 from render import _startup
-from render.client.errors import ResponseParseError
+from render.client.errors import RenderError, ResponseParseError
 from render.workflows._models.step import SleepRequest, StepKey, StepStartRequest
 from render.workflows._models.step import StepError as WireStepError
 from render.workflows._models.subtask import RunSubtaskRequest, RunSubtaskResponse
 from render.workflows._models.wait import FinishedStep, WaitResult
-from render.workflows.client import Status, TaskResultResponse, UDSClient
+from render.workflows.client import (
+    CallbackRequest,
+    Status,
+    TaskResultResponse,
+    UDSClient,
+)
 
 
 def _new_client(monkeypatch, tmp_path) -> tuple[UDSClient, list[RunSubtaskRequest]]:
@@ -305,3 +310,51 @@ def test_a_step_write_rejects_an_answer_that_breaks_the_contract(
     ):
         client.step_start(StepStartRequest(step_key=StepKey(seq=0), task_name="a"))
     assert request.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["x", ["only"], [[1, 2]], [], [1, 2], {"a": [1]}, None],
+)
+@pytest.mark.asyncio
+async def test_a_subtask_result_reads_back_as_the_task_returned_it(
+    monkeypatch, tmp_path, value
+):
+    client = UDSClient(str(tmp_path / "test.sock"))
+    sent: list[dict] = []
+
+    async def fake_request(method, path, body):
+        if path == "/callback":
+            sent.append(body)
+            return None
+        if path == "/run-subtask":
+            return {"task_run_id": "trn-1"}
+        return {"still_running": False, "complete": sent[0]["complete"]}
+
+    monkeypatch.setattr(client, "_request", fake_request)
+
+    await client.post_callback(CallbackRequest(status=Status.SUCCESS, result=value))
+    output = json.loads(base64.b64decode(sent[0]["complete"]["output"]))
+
+    assert output == [value]
+    assert await client.run_subtask("my-task", []) == value
+
+
+@pytest.mark.parametrize("output", [[], ["a", "b"], "a"])
+@pytest.mark.asyncio
+async def test_a_subtask_result_not_in_a_one_item_list_is_an_error(
+    monkeypatch, tmp_path, output
+):
+    client = UDSClient(str(tmp_path / "test.sock"))
+
+    async def fake_start_subtask(request):
+        return RunSubtaskResponse(task_run_id="trn-1")
+
+    async def fake_get_task_result(task_run_id):
+        return TaskResultResponse(status=Status.SUCCESS, result=output)
+
+    monkeypatch.setattr(client, "_start_subtask", fake_start_subtask)
+    monkeypatch.setattr(client, "get_task_result", fake_get_task_result)
+
+    with pytest.raises(RenderError, match="unexpected task result"):
+        await client.run_subtask("my-task", [])

@@ -341,7 +341,14 @@ class DurableFlowContext(FlowContext):
         if finished.error is not None:
             return StepFutureOutcome(error=finished.error)
         if future._kind is StepType.INVOKED:
-            return StepFutureOutcome(value=_child_output(finished.output))
+            try:
+                return StepFutureOutcome(value=_child_output(finished.output))
+            except RenderError as e:
+                # A broken result contract, not the task's failure: the flow
+                # can't catch it, and a retry would replay the same output.
+                raise self._failure.stop(
+                    TerminalFlowError(f"ctx.invoke({future._label}): {e}")
+                ) from e
         return StepFutureOutcome()
 
     async def step(self, name: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:

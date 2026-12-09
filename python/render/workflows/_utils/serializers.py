@@ -6,6 +6,7 @@ import base64
 import json
 from datetime import datetime
 
+from render.client.errors import RenderError
 from render.workflows._models.step import (
     Payload,
     StepAttempt,
@@ -24,11 +25,12 @@ def decode(value: str) -> object:
 
 
 def task_result(value: object) -> object:
-    """A task's return value, from its run's result: a one-item list is
-    unwrapped, as UDSClient.run_subtask has always done."""
-    if isinstance(value, list) and len(value) == 1:
-        return value[0]
-    return value
+    """A task's return value, from the one-item list its callback sent."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) != 1:
+        raise RenderError(f"unexpected task result: {value!r}")
+    return value[0]
 
 
 def to_wire(value: str) -> str:

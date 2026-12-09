@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from datetime import datetime, timedelta, timezone
@@ -205,6 +206,31 @@ async def test_a_diverging_invoke_is_a_determinism_error(client, recorded, kind)
     assert raised.value.details.kind is kind
     assert raised.value.details.actual == 'invoked charge("o-1")'
     client.run_flow_subtask.assert_not_called()
+
+
+@pytest.mark.parametrize("replayed", [False, True], ids=["live", "replay"])
+def test_an_output_not_in_a_one_item_list_fails_the_run_even_if_caught(
+    client, replayed
+):
+    if replayed:
+        ctx = replay_ctx(
+            client, [recorded_invoke(0, ["o-1"], done_at=T0, output=["a", "b"])]
+        )
+    else:
+        client.wait.return_value = finished(0, output=["a", "b"])
+        ctx = DurableFlowContext(client, flow_input())
+
+    async def flow():
+        try:
+            await ctx.invoke(charge, "o-1")
+        except Exception:
+            return "swallowed"
+
+    with (
+        pytest.raises(TerminalFlowError, match=r"ctx.invoke\(charge\): unexpected"),
+        ctx,
+    ):
+        assert asyncio.run(flow()) == "swallowed"
 
 
 @pytest.mark.asyncio
