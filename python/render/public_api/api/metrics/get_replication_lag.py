@@ -114,7 +114,10 @@ def sync_detailed(
 ) -> Response[Error | list[TimeSeries]]:
     """Get replica lag
 
-     Get seconds of replica lag of a Postgres replica.
+     Get the seconds each read replica of a Postgres database is behind
+    its primary. Pass the primary's ID. Returns one time series per read
+    replica, labeled `host` with the replica's ID. High availability
+    standbys are not included.
 
     Args:
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
@@ -163,7 +166,10 @@ def sync(
 ) -> Error | list[TimeSeries] | None:
     """Get replica lag
 
-     Get seconds of replica lag of a Postgres replica.
+     Get the seconds each read replica of a Postgres database is behind
+    its primary. Pass the primary's ID. Returns one time series per read
+    replica, labeled `host` with the replica's ID. High availability
+    standbys are not included.
 
     Args:
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
@@ -207,7 +213,10 @@ async def asyncio_detailed(
 ) -> Response[Error | list[TimeSeries]]:
     """Get replica lag
 
-     Get seconds of replica lag of a Postgres replica.
+     Get the seconds each read replica of a Postgres database is behind
+    its primary. Pass the primary's ID. Returns one time series per read
+    replica, labeled `host` with the replica's ID. High availability
+    standbys are not included.
 
     Args:
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
@@ -254,7 +263,10 @@ async def asyncio(
 ) -> Error | list[TimeSeries] | None:
     """Get replica lag
 
-     Get seconds of replica lag of a Postgres replica.
+     Get the seconds each read replica of a Postgres database is behind
+    its primary. Pass the primary's ID. Returns one time series per read
+    replica, labeled `host` with the replica's ID. High availability
+    standbys are not included.
 
     Args:
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.

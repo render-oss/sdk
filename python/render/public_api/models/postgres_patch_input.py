@@ -22,6 +22,8 @@ T = TypeVar("T", bound="PostgresPATCHInput")
 class PostgresPATCHInput:
     """
     Attributes:
+        password_encryption (str | Unset): Switch the default for future password changes to SCRAM. Runs immediate
+            maintenance on the primary and its read replicas.
         name (str | Unset):
         plan (PostgresPlans | Unset):
         disk_size_gb (int | Unset): The number of gigabytes of disk space to allocate for the database
@@ -38,6 +40,7 @@ class PostgresPATCHInput:
         read_replicas (list[ReadReplicaInput] | Unset):
     """
 
+    password_encryption: str | Unset = UNSET
     name: str | Unset = UNSET
     plan: PostgresPlans | Unset = UNSET
     disk_size_gb: int | Unset = UNSET
@@ -52,6 +55,8 @@ class PostgresPATCHInput:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        password_encryption = self.password_encryption
+
         name = self.name
 
         plan: str | Unset = UNSET
@@ -91,6 +96,8 @@ class PostgresPATCHInput:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
+        if password_encryption is not UNSET:
+            field_dict["passwordEncryption"] = password_encryption
         if name is not UNSET:
             field_dict["name"] = name
         if plan is not UNSET:
@@ -123,6 +130,8 @@ class PostgresPATCHInput:
         from ..models.read_replica_input import ReadReplicaInput  # noqa: PLC0415
 
         d = dict(src_dict)
+        password_encryption = d.pop("passwordEncryption", UNSET)
+
         name = d.pop("name", UNSET)
 
         _plan = d.pop("plan", UNSET)
@@ -172,6 +181,7 @@ class PostgresPATCHInput:
                 read_replicas.append(componentsschemasread_replicas_input_item)
 
         postgres_patch_input = cls(
+            password_encryption=password_encryption,
             name=name,
             plan=plan,
             disk_size_gb=disk_size_gb,

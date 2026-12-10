@@ -2662,15 +2662,18 @@ type Postgres struct {
 	EnvironmentId          *string `json:"environmentId,omitempty"`
 
 	// ExpiresAt The time at which the database will be expire. Applies to free tier databases only.
-	ExpiresAt               *time.Time                  `json:"expiresAt,omitempty"`
-	HighAvailabilityEnabled bool                        `json:"highAvailabilityEnabled"`
-	Id                      string                      `json:"id"`
-	IpAllowList             []CidrBlockAndDescription   `json:"ipAllowList"`
-	Name                    string                      `json:"name"`
-	Owner                   Owner                       `json:"owner"`
-	Plan                    externalRef15.PostgresPlans `json:"plan"`
-	PrimaryPostgresID       *string                     `json:"primaryPostgresID,omitempty"`
-	ReadReplicas            ReadReplicas                `json:"readReplicas"`
+	ExpiresAt               *time.Time                `json:"expiresAt,omitempty"`
+	HighAvailabilityEnabled bool                      `json:"highAvailabilityEnabled"`
+	Id                      string                    `json:"id"`
+	IpAllowList             []CidrBlockAndDescription `json:"ipAllowList"`
+	Name                    string                    `json:"name"`
+	Owner                   Owner                     `json:"owner"`
+
+	// PasswordEncryption Configured default for future password changes. Existing role passwords may use a different format.
+	PasswordEncryption *string                     `json:"passwordEncryption,omitempty"`
+	Plan               externalRef15.PostgresPlans `json:"plan"`
+	PrimaryPostgresID  *string                     `json:"primaryPostgresID,omitempty"`
+	ReadReplicas       ReadReplicas                `json:"readReplicas"`
 
 	// Region Defaults to "oregon"
 	Region     Region            `json:"region"`
@@ -2720,9 +2723,12 @@ type PostgresDetail struct {
 	Name                    string                        `json:"name"`
 	Owner                   Owner                         `json:"owner"`
 	ParameterOverrides      *PostgresParameterOverrides   `json:"parameterOverrides,omitempty"`
-	Plan                    externalRef15.PostgresPlans   `json:"plan"`
-	PrimaryPostgresID       *string                       `json:"primaryPostgresID,omitempty"`
-	ReadReplicas            ReadReplicas                  `json:"readReplicas"`
+
+	// PasswordEncryption Configured default for future password changes. Existing role passwords may use a different format.
+	PasswordEncryption *string                     `json:"passwordEncryption,omitempty"`
+	Plan               externalRef15.PostgresPlans `json:"plan"`
+	PrimaryPostgresID  *string                     `json:"primaryPostgresID,omitempty"`
+	ReadReplicas       ReadReplicas                `json:"readReplicas"`
 
 	// Region Defaults to "oregon"
 	Region     Region                  `json:"region"`
@@ -2753,14 +2759,17 @@ type PostgresPATCHInput struct {
 	DatadogSite *string `json:"datadogSite,omitempty"`
 
 	// DiskSizeGB The number of gigabytes of disk space to allocate for the database
-	DiskSizeGB             *int                         `json:"diskSizeGB,omitempty"`
-	EnableDiskAutoscaling  *bool                        `json:"enableDiskAutoscaling,omitempty"`
-	EnableHighAvailability *bool                        `json:"enableHighAvailability,omitempty"`
-	IpAllowList            *[]CidrBlockAndDescription   `json:"ipAllowList,omitempty"`
-	Name                   *string                      `json:"name,omitempty"`
-	ParameterOverrides     *PostgresParameterOverrides  `json:"parameterOverrides,omitempty"`
-	Plan                   *externalRef15.PostgresPlans `json:"plan,omitempty"`
-	ReadReplicas           *ReadReplicasInput           `json:"readReplicas,omitempty"`
+	DiskSizeGB             *int                        `json:"diskSizeGB,omitempty"`
+	EnableDiskAutoscaling  *bool                       `json:"enableDiskAutoscaling,omitempty"`
+	EnableHighAvailability *bool                       `json:"enableHighAvailability,omitempty"`
+	IpAllowList            *[]CidrBlockAndDescription  `json:"ipAllowList,omitempty"`
+	Name                   *string                     `json:"name,omitempty"`
+	ParameterOverrides     *PostgresParameterOverrides `json:"parameterOverrides,omitempty"`
+
+	// PasswordEncryption Switch the default for future password changes to SCRAM. Runs immediate maintenance on the primary and its read replicas.
+	PasswordEncryption *string                      `json:"passwordEncryption,omitempty"`
+	Plan               *externalRef15.PostgresPlans `json:"plan,omitempty"`
+	ReadReplicas       *ReadReplicasInput           `json:"readReplicas,omitempty"`
 }
 
 // PostgresPOSTInput Input for creating a database
@@ -4031,6 +4040,14 @@ type AddOrUpdateBuildSourceSecretFileJSONBody struct {
 	Content *string `json:"content,omitempty"`
 }
 
+// LinkServicesToBuildSourceJSONBody defines parameters for LinkServicesToBuildSource.
+type LinkServicesToBuildSourceJSONBody struct {
+	Deploy *externalRef3.BuildDeployInput `json:"deploy,omitempty"`
+
+	// ServiceIds IDs of the services to link. You must be authorized to update each service.
+	ServiceIds []string `json:"serviceIds"`
+}
+
 // ListDedicatedIpsParams defines parameters for ListDedicatedIps.
 type ListDedicatedIpsParams struct {
 	// OwnerId The ID of the workspace to list dedicated IP sets for.
@@ -5026,6 +5043,111 @@ type GetMemoryTargetParams struct {
 	Region *externalRef13.RegionQueryParam `form:"region,omitempty" json:"region,omitempty"`
 }
 
+// GetPostgresDatabaseSizeParams defines parameters for GetPostgresDatabaseSize.
+type GetPostgresDatabaseSizeParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresLoadParams defines parameters for GetPostgresLoad.
+type GetPostgresLoadParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresReplicationSlotActiveParams defines parameters for GetPostgresReplicationSlotActive.
+type GetPostgresReplicationSlotActiveParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresReplicationSlotLagParams defines parameters for GetPostgresReplicationSlotLag.
+type GetPostgresReplicationSlotLagParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresReplicationSlotRetainedWalParams defines parameters for GetPostgresReplicationSlotRetainedWal.
+type GetPostgresReplicationSlotRetainedWalParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresTransactionIdExhaustionParams defines parameters for GetPostgresTransactionIdExhaustion.
+type GetPostgresTransactionIdExhaustionParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
+// GetPostgresTransactionIdExhaustionLimitParams defines parameters for GetPostgresTransactionIdExhaustionLimit.
+type GetPostgresTransactionIdExhaustionLimitParams struct {
+	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
+	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
+
+	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
+	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
+
+	// ResolutionSeconds The resolution of the returned data
+	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
+
+	// Resource Postgres ID to query. When multiple resource query params are provided, they are ORed together
+	Resource *externalRef13.PostgresResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
+}
+
 // GetReplicationLagParams defines parameters for GetReplicationLag.
 type GetReplicationLagParams struct {
 	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
@@ -5824,6 +5946,15 @@ type ListTaskRunsParams struct {
 
 	// WorkflowId An array of workflow IDs
 	WorkflowId *externalRef20.WorkflowIDFilterParam `form:"workflowId,omitempty" json:"workflowId,omitempty"`
+
+	// Project The ID of a project. Returns only task runs from workflows in this project.
+	Project *externalRef20.ProjectFilterParam `form:"project,omitempty" json:"project,omitempty"`
+
+	// Environment The ID of an environment. Returns only task runs from workflows in this environment.
+	Environment *externalRef20.EnvironmentFilterParam `form:"environment,omitempty" json:"environment,omitempty"`
+
+	// Region The region to query when querying by `project` or `environment`. Required when the project's or environment's resources are in more than one region
+	Region *externalRef13.RegionQueryParam `form:"region,omitempty" json:"region,omitempty"`
 }
 
 // StreamTaskRunsEventsParams defines parameters for StreamTaskRunsEvents.
@@ -5951,6 +6082,9 @@ type UpdateSecretFilesForBuildSourceJSONRequestBody = UpdateSecretFilesForBuildS
 
 // AddOrUpdateBuildSourceSecretFileJSONRequestBody defines body for AddOrUpdateBuildSourceSecretFile for application/json ContentType.
 type AddOrUpdateBuildSourceSecretFileJSONRequestBody AddOrUpdateBuildSourceSecretFileJSONBody
+
+// LinkServicesToBuildSourceJSONRequestBody defines body for LinkServicesToBuildSource for application/json ContentType.
+type LinkServicesToBuildSourceJSONRequestBody LinkServicesToBuildSourceJSONBody
 
 // CreateDedicatedIpJSONRequestBody defines body for CreateDedicatedIp for application/json ContentType.
 type CreateDedicatedIpJSONRequestBody = DedicatedIPPOST

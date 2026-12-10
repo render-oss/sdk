@@ -43,6 +43,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
         return response_404
 
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
+
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
 
@@ -80,7 +85,11 @@ def sync_detailed(
 ) -> Response[Any | Error]:
     """Delete hosted repo
 
-     Delete a hosted repo that nothing uses, with all its branches and commits.
+     Delete a hosted repo that nothing uses, with all its branches and commits. Its name stays taken for
+    10 minutes.
+
+    A 5xx error after the delete starts leaves the repo hidden, with no new git credentials. A retry
+    finishes the delete.
 
     Args:
         hosted_repo_id (str):  Example: hrp-d04m9b1r0fns73ckp94f.
@@ -111,7 +120,11 @@ def sync(
 ) -> Any | Error | None:
     """Delete hosted repo
 
-     Delete a hosted repo that nothing uses, with all its branches and commits.
+     Delete a hosted repo that nothing uses, with all its branches and commits. Its name stays taken for
+    10 minutes.
+
+    A 5xx error after the delete starts leaves the repo hidden, with no new git credentials. A retry
+    finishes the delete.
 
     Args:
         hosted_repo_id (str):  Example: hrp-d04m9b1r0fns73ckp94f.
@@ -137,7 +150,11 @@ async def asyncio_detailed(
 ) -> Response[Any | Error]:
     """Delete hosted repo
 
-     Delete a hosted repo that nothing uses, with all its branches and commits.
+     Delete a hosted repo that nothing uses, with all its branches and commits. Its name stays taken for
+    10 minutes.
+
+    A 5xx error after the delete starts leaves the repo hidden, with no new git credentials. A retry
+    finishes the delete.
 
     Args:
         hosted_repo_id (str):  Example: hrp-d04m9b1r0fns73ckp94f.
@@ -166,7 +183,11 @@ async def asyncio(
 ) -> Any | Error | None:
     """Delete hosted repo
 
-     Delete a hosted repo that nothing uses, with all its branches and commits.
+     Delete a hosted repo that nothing uses, with all its branches and commits. Its name stays taken for
+    10 minutes.
+
+    A 5xx error after the delete starts leaves the repo hidden, with no new git credentials. A retry
+    finishes the delete.
 
     Args:
         hosted_repo_id (str):  Example: hrp-d04m9b1r0fns73ckp94f.

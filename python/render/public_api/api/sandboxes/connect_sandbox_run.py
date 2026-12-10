@@ -125,9 +125,11 @@ def sync_detailed(
     the response, using the token as the bearer token. The token authorizes only the requested
     operation.
     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1`
-    subprotocol. The command runs while the connection stays open, and the caller can write to its
-    stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that
-    started before sessions were available answers the upgrade with 501; recreate it to use sessions.
+    subprotocol. While the connection is open, the caller can write to the command's stdin, close stdin,
+    and send it signals. If the connection closes, the command keeps running, as other runs do: its
+    later output is dropped and its stdin closes immediately. Send it a signal before closing, or stop
+    the execution, to end it. A sandbox that started before sessions were available answers the upgrade
+    with 501; recreate it to use sessions.
 
     Args:
         sandbox_id (str): The ID of the sandbox. Example: sbx-1cd4gcph1rs3idesc73a2b2mg.
@@ -171,9 +173,11 @@ def sync(
     the response, using the token as the bearer token. The token authorizes only the requested
     operation.
     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1`
-    subprotocol. The command runs while the connection stays open, and the caller can write to its
-    stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that
-    started before sessions were available answers the upgrade with 501; recreate it to use sessions.
+    subprotocol. While the connection is open, the caller can write to the command's stdin, close stdin,
+    and send it signals. If the connection closes, the command keeps running, as other runs do: its
+    later output is dropped and its stdin closes immediately. Send it a signal before closing, or stop
+    the execution, to end it. A sandbox that started before sessions were available answers the upgrade
+    with 501; recreate it to use sessions.
 
     Args:
         sandbox_id (str): The ID of the sandbox. Example: sbx-1cd4gcph1rs3idesc73a2b2mg.
@@ -212,9 +216,11 @@ async def asyncio_detailed(
     the response, using the token as the bearer token. The token authorizes only the requested
     operation.
     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1`
-    subprotocol. The command runs while the connection stays open, and the caller can write to its
-    stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that
-    started before sessions were available answers the upgrade with 501; recreate it to use sessions.
+    subprotocol. While the connection is open, the caller can write to the command's stdin, close stdin,
+    and send it signals. If the connection closes, the command keeps running, as other runs do: its
+    later output is dropped and its stdin closes immediately. Send it a signal before closing, or stop
+    the execution, to end it. A sandbox that started before sessions were available answers the upgrade
+    with 501; recreate it to use sessions.
 
     Args:
         sandbox_id (str): The ID of the sandbox. Example: sbx-1cd4gcph1rs3idesc73a2b2mg.
@@ -256,9 +262,11 @@ async def asyncio(
     the response, using the token as the bearer token. The token authorizes only the requested
     operation.
     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1`
-    subprotocol. The command runs while the connection stays open, and the caller can write to its
-    stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that
-    started before sessions were available answers the upgrade with 501; recreate it to use sessions.
+    subprotocol. While the connection is open, the caller can write to the command's stdin, close stdin,
+    and send it signals. If the connection closes, the command keeps running, as other runs do: its
+    later output is dropped and its stdin closes immediately. Send it a signal before closing, or stop
+    the execution, to end it. A sandbox that started before sessions were available answers the upgrade
+    with 501; recreate it to use sessions.
 
     Args:
         sandbox_id (str): The ID of the sandbox. Example: sbx-1cd4gcph1rs3idesc73a2b2mg.

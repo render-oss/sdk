@@ -44,9 +44,8 @@ class SandboxDetailResponse:
         shared_filesystems (list[SandboxSharedFilesystem] | Unset): Shared filesystems mounted in the sandbox. Absent
             when there are none.
         exposed_ports (list[SandboxExposedPort] | Unset):
-        connect_host (str | Unset): The host of the URIs that the connect endpoints return. Run and file transfer
-            requests for this sandbox go here, so a client can open a connection to it while the sandbox starts.
-             Example: sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com.
+        connect_host (str | Unset): The host that the connect endpoints return for future operations. Example:
+            sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com.
     """
 
     id: str

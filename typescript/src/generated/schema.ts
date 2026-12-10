@@ -114,6 +114,8 @@ export interface paths {
         /**
          * List task runs
          * @description List task runs that match the provided filters. If no filters are provided, all task runs accessible by the authenticated user are returned.
+         *
+         *     `project` and `environment` return task runs from the workflows in that project or environment. Other filters narrow the result further: a `workflowId` outside the project is rejected, and a `workflowId` or `taskSlug` that names a workflow outside the environment matches nothing.
          */
         get: operations["listTaskRuns"];
         put?: never;
@@ -809,7 +811,7 @@ export interface paths {
         /**
          * Create a connect token for a sandbox run
          * @description Create a short-lived connect token for a command run in this sandbox. Send the command to the URL in the response, using the token as the bearer token. The token authorizes only the requested operation.
-         *     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1` subprotocol. The command runs while the connection stays open, and the caller can write to its stdin, close stdin, and send it signals. Closing the connection kills the command. A sandbox that started before sessions were available answers the upgrade with 501; recreate it to use sessions.
+         *     A `session` opens a WebSocket at `uri`, using the `wss` scheme, with the `render.sandbox-exec.v1` subprotocol. While the connection is open, the caller can write to the command's stdin, close stdin, and send it signals. If the connection closes, the command keeps running, as other runs do: its later output is dropped and its stdin closes immediately. Send it a signal before closing, or stop the execution, to end it. A sandbox that started before sessions were available answers the upgrade with 501; recreate it to use sessions.
          */
         post: operations["connect-sandbox-run"];
         delete?: never;
@@ -1595,7 +1597,7 @@ export interface components {
             /** @description The exposed ports and their URLs, present when the workspace can use sandbox ingress. */
             exposedPorts?: components["schemas"]["sandboxExposedPorts"];
             /**
-             * @description The host of the URIs that the connect endpoints return. Run and file transfer requests for this sandbox go here, so a client can open a connection to it while the sandbox starts.
+             * @description The host that the connect endpoints return for future operations.
              * @example sbx-1cd4gcph1rs3idesc73a2b2mg.oregon.sandbox.onrender.com
              */
             connectHost?: string;
@@ -2233,6 +2235,8 @@ export interface components {
         updatedAfterParam: string;
         /** @description Filter for resources that belong to an environment */
         environmentIdParam: string[];
+        /** @description The region to query when querying by `project` or `environment`. Required when the project's or environment's resources are in more than one region */
+        regionQueryParam: string;
         /**
          * @description An array of task slugs in the format workflow-slug/task-name. An optional version can be appended (workflow-slug/task-name:version). If no version is provided, the latest version is used.
          * @example [
@@ -2247,6 +2251,16 @@ export interface components {
         WorkflowIDFilterParam: string[];
         /** @description An array of root task run IDs to filter on */
         RootTaskRunIDFilterParam: string[];
+        /**
+         * @description The ID of a project. Returns only task runs from workflows in this project.
+         * @example prj-d0hp8fs9c44c73a6f1qg
+         */
+        ProjectFilterParam: string;
+        /**
+         * @description The ID of an environment. Returns only task runs from workflows in this environment.
+         * @example evm-d0hp8fs9c44c73a6f1qg
+         */
+        EnvironmentFilterParam: string;
         /** @description The ID of the task run */
         TaskRunIDParam: string;
         /**
@@ -2577,6 +2591,18 @@ export interface operations {
                 workflowVersionId?: components["parameters"]["WorkflowVersionIDFilterParam"];
                 /** @description An array of workflow IDs */
                 workflowId?: components["parameters"]["WorkflowIDFilterParam"];
+                /**
+                 * @description The ID of a project. Returns only task runs from workflows in this project.
+                 * @example prj-d0hp8fs9c44c73a6f1qg
+                 */
+                project?: components["parameters"]["ProjectFilterParam"];
+                /**
+                 * @description The ID of an environment. Returns only task runs from workflows in this environment.
+                 * @example evm-d0hp8fs9c44c73a6f1qg
+                 */
+                environment?: components["parameters"]["EnvironmentFilterParam"];
+                /** @description The region to query when querying by `project` or `environment`. Required when the project's or environment's resources are in more than one region */
+                region?: components["parameters"]["regionQueryParam"];
             };
             header?: never;
             path?: never;
@@ -2593,7 +2619,23 @@ export interface operations {
                     "application/json": components["schemas"]["taskRunWithCursor"][];
                 };
             };
-            400: components["responses"]["400BadRequest"];
+            /**
+             * @description Bad request. The error body's optional `code` field identifies
+             *     specific failures that clients can handle machine-readably.
+             *
+             *     Error codes:
+             *     - `multiple_regions`: the workflows in the project or environment
+             *       span more than one region. Pass `region` to list task runs from
+             *       one region.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
@@ -3108,6 +3150,7 @@ export interface operations {
              *
              *     - `snapshot_not_available`: The snapshot is not `available`. This also applies to snapshots selected by name.
              *     - `snapshot_plan_mismatch`: A runtime snapshot requires a different compute plan. This also applies to snapshots selected by name.
+             *     - `snapshot_mount_mismatch`: The request leaves out a shared filesystem that a runtime snapshot's source mounted, or mounts it at a different path. The message names each one. This also applies to snapshots selected by name.
              *     - `sandbox_group_suspended`: The sandbox group is suspended.
              *     - `build_not_succeeded`: The specified build has not succeeded, or no build with the specified name has succeeded.
              */

@@ -784,6 +784,9 @@ type WorkflowVersion struct {
 // WorkflowVersionStatus defines model for WorkflowVersionStatus.
 type WorkflowVersionStatus string
 
+// EnvironmentFilterParam defines model for EnvironmentFilterParam.
+type EnvironmentFilterParam = string
+
 // FlowIDFilterParam defines model for FlowIDFilterParam.
 type FlowIDFilterParam = []string
 
@@ -807,6 +810,9 @@ type FlowRunStepSeqParam = int
 
 // FlowSlugFilterParam defines model for FlowSlugFilterParam.
 type FlowSlugFilterParam = []string
+
+// ProjectFilterParam defines model for ProjectFilterParam.
+type ProjectFilterParam = string
 
 // RootTaskRunIDFilterParam defines model for RootTaskRunIDFilterParam.
 type RootTaskRunIDFilterParam = []string

@@ -27,7 +27,8 @@ class HostedRepo:
             cph1rs3idesc73a2b2mg/bookmarks.
         service_ids (list[str]): The services that deploy from the repo
         created_at (datetime.datetime):
-        delete_at (datetime.datetime | Unset): When the repo will be deleted. Set only while it's inactive.
+        delete_at (datetime.datetime | Unset): When the repo will be deleted. Set only while it's inactive and that time
+            hasn't passed.
     """
 
     id: str

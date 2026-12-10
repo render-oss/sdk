@@ -75,6 +75,7 @@ from render.public_api.models.event import (
     T as T,
     TYPE_CHECKING as TYPE_CHECKING,
     TypeVar as TypeVar,
+    WorkflowVersionEndedEvent as WorkflowVersionEndedEvent,
     ZeroDowntimeRedeployEnded as ZeroDowntimeRedeployEnded,
     ZeroDowntimeRedeployStarted as ZeroDowntimeRedeployStarted,
     _attrs_define as _attrs_define,

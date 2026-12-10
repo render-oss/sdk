@@ -19,6 +19,9 @@ def _get_kwargs(
     owner_id: list[str] | Unset = UNSET,
     workflow_version_id: list[str] | Unset = UNSET,
     workflow_id: list[str] | Unset = UNSET,
+    project: str | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    region: str | Unset = UNSET,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {}
 
@@ -55,6 +58,12 @@ def _get_kwargs(
         json_workflow_id = workflow_id
 
     params["workflowId"] = json_workflow_id
+
+    params["project"] = project
+
+    params["environment"] = environment
+
+    params["region"] = region
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -142,11 +151,18 @@ def sync_detailed(
     owner_id: list[str] | Unset = UNSET,
     workflow_version_id: list[str] | Unset = UNSET,
     workflow_id: list[str] | Unset = UNSET,
+    project: str | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    region: str | Unset = UNSET,
 ) -> Response[Error | list[TaskRunWithCursor]]:
     """List task runs
 
      List task runs that match the provided filters. If no filters are provided, all task runs accessible
     by the authenticated user are returned.
+
+    `project` and `environment` return task runs from the workflows in that project or environment.
+    Other filters narrow the result further: a `workflowId` outside the project is rejected, and a
+    `workflowId` or `taskSlug` that names a workflow outside the environment matches nothing.
 
     Args:
         cursor (str | Unset):
@@ -156,6 +172,9 @@ def sync_detailed(
         owner_id (list[str] | Unset):
         workflow_version_id (list[str] | Unset):
         workflow_id (list[str] | Unset):
+        project (str | Unset):
+        environment (str | Unset):
+        region (str | Unset):  Example: oregon.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,6 +192,9 @@ def sync_detailed(
         owner_id=owner_id,
         workflow_version_id=workflow_version_id,
         workflow_id=workflow_id,
+        project=project,
+        environment=environment,
+        region=region,
     )
 
     response = client.get_httpx_client().request(
@@ -192,11 +214,18 @@ def sync(
     owner_id: list[str] | Unset = UNSET,
     workflow_version_id: list[str] | Unset = UNSET,
     workflow_id: list[str] | Unset = UNSET,
+    project: str | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    region: str | Unset = UNSET,
 ) -> Error | list[TaskRunWithCursor] | None:
     """List task runs
 
      List task runs that match the provided filters. If no filters are provided, all task runs accessible
     by the authenticated user are returned.
+
+    `project` and `environment` return task runs from the workflows in that project or environment.
+    Other filters narrow the result further: a `workflowId` outside the project is rejected, and a
+    `workflowId` or `taskSlug` that names a workflow outside the environment matches nothing.
 
     Args:
         cursor (str | Unset):
@@ -206,6 +235,9 @@ def sync(
         owner_id (list[str] | Unset):
         workflow_version_id (list[str] | Unset):
         workflow_id (list[str] | Unset):
+        project (str | Unset):
+        environment (str | Unset):
+        region (str | Unset):  Example: oregon.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -224,6 +256,9 @@ def sync(
         owner_id=owner_id,
         workflow_version_id=workflow_version_id,
         workflow_id=workflow_id,
+        project=project,
+        environment=environment,
+        region=region,
     ).parsed
 
 
@@ -237,11 +272,18 @@ async def asyncio_detailed(
     owner_id: list[str] | Unset = UNSET,
     workflow_version_id: list[str] | Unset = UNSET,
     workflow_id: list[str] | Unset = UNSET,
+    project: str | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    region: str | Unset = UNSET,
 ) -> Response[Error | list[TaskRunWithCursor]]:
     """List task runs
 
      List task runs that match the provided filters. If no filters are provided, all task runs accessible
     by the authenticated user are returned.
+
+    `project` and `environment` return task runs from the workflows in that project or environment.
+    Other filters narrow the result further: a `workflowId` outside the project is rejected, and a
+    `workflowId` or `taskSlug` that names a workflow outside the environment matches nothing.
 
     Args:
         cursor (str | Unset):
@@ -251,6 +293,9 @@ async def asyncio_detailed(
         owner_id (list[str] | Unset):
         workflow_version_id (list[str] | Unset):
         workflow_id (list[str] | Unset):
+        project (str | Unset):
+        environment (str | Unset):
+        region (str | Unset):  Example: oregon.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -268,6 +313,9 @@ async def asyncio_detailed(
         owner_id=owner_id,
         workflow_version_id=workflow_version_id,
         workflow_id=workflow_id,
+        project=project,
+        environment=environment,
+        region=region,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -285,11 +333,18 @@ async def asyncio(
     owner_id: list[str] | Unset = UNSET,
     workflow_version_id: list[str] | Unset = UNSET,
     workflow_id: list[str] | Unset = UNSET,
+    project: str | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    region: str | Unset = UNSET,
 ) -> Error | list[TaskRunWithCursor] | None:
     """List task runs
 
      List task runs that match the provided filters. If no filters are provided, all task runs accessible
     by the authenticated user are returned.
+
+    `project` and `environment` return task runs from the workflows in that project or environment.
+    Other filters narrow the result further: a `workflowId` outside the project is rejected, and a
+    `workflowId` or `taskSlug` that names a workflow outside the environment matches nothing.
 
     Args:
         cursor (str | Unset):
@@ -299,6 +354,9 @@ async def asyncio(
         owner_id (list[str] | Unset):
         workflow_version_id (list[str] | Unset):
         workflow_id (list[str] | Unset):
+        project (str | Unset):
+        environment (str | Unset):
+        region (str | Unset):  Example: oregon.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -318,5 +376,8 @@ async def asyncio(
             owner_id=owner_id,
             workflow_version_id=workflow_version_id,
             workflow_id=workflow_id,
+            project=project,
+            environment=environment,
+            region=region,
         )
     ).parsed

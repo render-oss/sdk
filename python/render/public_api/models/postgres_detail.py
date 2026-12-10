@@ -53,6 +53,8 @@ class PostgresDetail:
         connection_pool (str): What connection pool to use (if any) out of 'pgbouncer' and 'none'
         expires_at (datetime.datetime | Unset): The time at which the database will be expire. Applies to free tier
             databases only.
+        password_encryption (str | Unset): Configured default for future password changes. Existing role passwords may
+            use a different format.
         environment_id (str | Unset):
         maintenance (MaintenanceRun | Unset):
         disk_size_gb (int | Unset):
@@ -81,6 +83,7 @@ class PostgresDetail:
     disk_autoscaling_enabled: bool
     connection_pool: str
     expires_at: datetime.datetime | Unset = UNSET
+    password_encryption: str | Unset = UNSET
     environment_id: str | Unset = UNSET
     maintenance: MaintenanceRun | Unset = UNSET
     disk_size_gb: int | Unset = UNSET
@@ -142,6 +145,8 @@ class PostgresDetail:
         if not isinstance(self.expires_at, Unset):
             expires_at = self.expires_at.isoformat()
 
+        password_encryption = self.password_encryption
+
         environment_id = self.environment_id
 
         maintenance: dict[str, Any] | Unset = UNSET
@@ -184,6 +189,8 @@ class PostgresDetail:
         )
         if expires_at is not UNSET:
             field_dict["expiresAt"] = expires_at
+        if password_encryption is not UNSET:
+            field_dict["passwordEncryption"] = password_encryption
         if environment_id is not UNSET:
             field_dict["environmentId"] = environment_id
         if maintenance is not UNSET:
@@ -268,6 +275,8 @@ class PostgresDetail:
         else:
             expires_at = datetime.datetime.fromisoformat(_expires_at)
 
+        password_encryption = d.pop("passwordEncryption", UNSET)
+
         environment_id = d.pop("environmentId", UNSET)
 
         _maintenance = d.pop("maintenance", UNSET)
@@ -310,6 +319,7 @@ class PostgresDetail:
             disk_autoscaling_enabled=disk_autoscaling_enabled,
             connection_pool=connection_pool,
             expires_at=expires_at,
+            password_encryption=password_encryption,
             environment_id=environment_id,
             maintenance=maintenance,
             disk_size_gb=disk_size_gb,

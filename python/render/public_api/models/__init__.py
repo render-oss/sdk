@@ -53,6 +53,7 @@ from .build_source_git import BuildSourceGit
 from .build_source_git_region import BuildSourceGitRegion
 from .build_source_git_runtime import BuildSourceGitRuntime
 from .build_source_image import BuildSourceImage
+from .build_source_link_services_result import BuildSourceLinkServicesResult
 from .build_source_patch_git import BuildSourcePATCHGit
 from .build_source_patch_git_region import BuildSourcePATCHGitRegion
 from .build_source_patch_git_runtime import BuildSourcePATCHGitRuntime
@@ -60,6 +61,8 @@ from .build_source_patch_image import BuildSourcePATCHImage
 from .build_source_patch_input import BuildSourcePATCHInput
 from .build_source_post_input import BuildSourcePOSTInput
 from .build_source_service_link import BuildSourceServiceLink
+from .build_source_service_link_result import BuildSourceServiceLinkResult
+from .build_source_service_link_status import BuildSourceServiceLinkStatus
 from .build_source_with_cursor import BuildSourceWithCursor
 from .build_started import BuildStarted
 from .build_with_cursor import BuildWithCursor
@@ -216,6 +219,7 @@ from .key_value_post_input import KeyValuePOSTInput
 from .key_value_unhealthy import KeyValueUnhealthy
 from .key_value_with_cursor import KeyValueWithCursor
 from .label import Label
+from .link_services_to_build_source_body import LinkServicesToBuildSourceBody
 from .list_custom_domains_domain_type import ListCustomDomainsDomainType
 from .list_custom_domains_verification_status import ListCustomDomainsVerificationStatus
 from .list_logs_response_200 import ListLogsResponse200
@@ -494,6 +498,7 @@ from .workflow import Workflow
 from .workflow_create import WorkflowCreate
 from .workflow_update import WorkflowUpdate
 from .workflow_version import WorkflowVersion
+from .workflow_version_ended_event import WorkflowVersionEndedEvent
 from .workflow_version_status import WorkflowVersionStatus
 from .workflow_version_with_cursor import WorkflowVersionWithCursor
 from .workflow_with_cursor import WorkflowWithCursor
@@ -554,6 +559,7 @@ __all__ = (
     "BuildSourceGitRegion",
     "BuildSourceGitRuntime",
     "BuildSourceImage",
+    "BuildSourceLinkServicesResult",
     "BuildSourcePATCHGit",
     "BuildSourcePATCHGitRegion",
     "BuildSourcePATCHGitRuntime",
@@ -561,6 +567,8 @@ __all__ = (
     "BuildSourcePATCHInput",
     "BuildSourcePOSTInput",
     "BuildSourceServiceLink",
+    "BuildSourceServiceLinkResult",
+    "BuildSourceServiceLinkStatus",
     "BuildSourceWithCursor",
     "BuildStarted",
     "BuildWithCursor",
@@ -715,6 +723,7 @@ __all__ = (
     "KeyValueUnhealthy",
     "KeyValueWithCursor",
     "Label",
+    "LinkServicesToBuildSourceBody",
     "ListCustomDomainsDomainType",
     "ListCustomDomainsVerificationStatus",
     "ListLogsResponse200",
@@ -993,6 +1002,7 @@ __all__ = (
     "WorkflowCreate",
     "WorkflowUpdate",
     "WorkflowVersion",
+    "WorkflowVersionEndedEvent",
     "WorkflowVersionStatus",
     "WorkflowVersionWithCursor",
     "WorkflowWithCursor",

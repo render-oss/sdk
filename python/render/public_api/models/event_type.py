@@ -68,6 +68,7 @@ class EventType(StrEnum):
     SERVER_RESTARTED = "server_restarted"
     SERVICE_RESUMED = "service_resumed"
     SERVICE_SUSPENDED = "service_suspended"
+    WORKFLOW_VERSION_ENDED = "workflow_version_ended"
     ZERO_DOWNTIME_REDEPLOY_ENDED = "zero_downtime_redeploy_ended"
     ZERO_DOWNTIME_REDEPLOY_STARTED = "zero_downtime_redeploy_started"
 

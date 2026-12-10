@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from ..models.service_suspended import ServiceSuspended
     from ..models.suspender_added import SuspenderAdded
     from ..models.suspender_removed import SuspenderRemoved
+    from ..models.workflow_version_ended_event import WorkflowVersionEndedEvent
     from ..models.zero_downtime_redeploy_ended import ZeroDowntimeRedeployEnded
     from ..models.zero_downtime_redeploy_started import ZeroDowntimeRedeployStarted
 
@@ -107,7 +108,7 @@ class Event:
             PostgresUnavailable | PostgresUpgradeFailed | PostgresUpgradeStarted | PostgresUpgradeSucceeded | PreDeployEnded
             | PreDeployStarted | ServerAvailable | ServerFailed | ServerHardwareFailure | ServerRestarted |
             ServiceDiskUsageHigh | ServiceDiskUsageRecovered | ServiceResumed | ServiceSuspended | SuspenderAdded |
-            SuspenderRemoved | ZeroDowntimeRedeployEnded | ZeroDowntimeRedeployStarted):
+            SuspenderRemoved | WorkflowVersionEndedEvent | ZeroDowntimeRedeployEnded | ZeroDowntimeRedeployStarted):
     """
 
     id: str
@@ -183,6 +184,7 @@ class Event:
         | ServiceSuspended
         | SuspenderAdded
         | SuspenderRemoved
+        | WorkflowVersionEndedEvent
         | ZeroDowntimeRedeployEnded
         | ZeroDowntimeRedeployStarted
     )
@@ -219,6 +221,7 @@ class Event:
         from ..models.job_run_ended import JobRunEnded  # noqa: PLC0415
         from ..models.key_value_available import KeyValueAvailable  # noqa: PLC0415
         from ..models.key_value_config_restart import KeyValueConfigRestart  # noqa: PLC0415
+        from ..models.key_value_unhealthy import KeyValueUnhealthy  # noqa: PLC0415
         from ..models.maintenance_ended import MaintenanceEnded  # noqa: PLC0415
         from ..models.maintenance_mode_enabled import MaintenanceModeEnabled  # noqa: PLC0415
         from ..models.maintenance_mode_uri_updated import MaintenanceModeURIUpdated  # noqa: PLC0415
@@ -408,6 +411,8 @@ class Event:
             details = self.details.to_dict()
         elif isinstance(self.details, KeyValueConfigRestart):
             details = self.details.to_dict()
+        elif isinstance(self.details, KeyValueUnhealthy):
+            details = self.details.to_dict()
         else:
             details = self.details.to_dict()
 
@@ -497,6 +502,7 @@ class Event:
         from ..models.service_suspended import ServiceSuspended  # noqa: PLC0415
         from ..models.suspender_added import SuspenderAdded  # noqa: PLC0415
         from ..models.suspender_removed import SuspenderRemoved  # noqa: PLC0415
+        from ..models.workflow_version_ended_event import WorkflowVersionEndedEvent  # noqa: PLC0415
         from ..models.zero_downtime_redeploy_ended import ZeroDowntimeRedeployEnded  # noqa: PLC0415
         from ..models.zero_downtime_redeploy_started import ZeroDowntimeRedeployStarted  # noqa: PLC0415
 
@@ -580,6 +586,7 @@ class Event:
             | ServiceSuspended
             | SuspenderAdded
             | SuspenderRemoved
+            | WorkflowVersionEndedEvent
             | ZeroDowntimeRedeployEnded
             | ZeroDowntimeRedeployStarted
         ):
@@ -1135,11 +1142,19 @@ class Event:
                 return componentsschemaskey_value_event_details_type_1
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                componentsschemaskey_value_event_details_type_2 = KeyValueUnhealthy.from_dict(data)
+
+                return componentsschemaskey_value_event_details_type_2
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
             if not isinstance(data, dict):
                 raise TypeError()
-            componentsschemaskey_value_event_details_type_2 = KeyValueUnhealthy.from_dict(data)
+            componentsschemasevent_details_type_3 = WorkflowVersionEndedEvent.from_dict(data)
 
-            return componentsschemaskey_value_event_details_type_2
+            return componentsschemasevent_details_type_3
 
         details = _parse_details(d.pop("details"))
 

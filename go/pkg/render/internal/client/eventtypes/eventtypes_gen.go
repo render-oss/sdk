@@ -74,6 +74,7 @@ const (
 	EventTypeServerRestarted                       EventType = "server_restarted"
 	EventTypeServiceResumed                        EventType = "service_resumed"
 	EventTypeServiceSuspended                      EventType = "service_suspended"
+	EventTypeWorkflowVersionEnded                  EventType = "workflow_version_ended"
 	EventTypeZeroDowntimeRedeployEnded             EventType = "zero_downtime_redeploy_ended"
 	EventTypeZeroDowntimeRedeployStarted           EventType = "zero_downtime_redeploy_started"
 )
@@ -212,6 +213,8 @@ func (e EventType) Valid() bool {
 	case EventTypeServiceResumed:
 		return true
 	case EventTypeServiceSuspended:
+		return true
+	case EventTypeWorkflowVersionEnded:
 		return true
 	case EventTypeZeroDowntimeRedeployEnded:
 		return true
