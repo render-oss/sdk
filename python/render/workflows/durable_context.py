@@ -498,9 +498,19 @@ class DurableFlowContext(FlowContext):
         # Failed argument encoding raised above unless this was a replay.
         if encoded_args is None:
             raise TerminalFlowError("step input is missing after argument validation")
-        output, step_ctx = self._run_attempts(step_ctx, recorded_step, fn, encoded_args)
-        if isinstance(output, StepResult):
-            return self._recorded_outcome(step_ctx, output)
+
+        max_retries = step_ctx.retry.max_retries if step_ctx.retry else 0
+        if step_ctx.attempt > max_retries:
+            if recorded_step is None:
+                raise TerminalFlowError(
+                    f"ctx.step({step_ctx.name}) has no recorded start"
+                )
+            outcome = self._fail_resumed_past_retries(
+                step_ctx, max_retries, recorded_step.started_at
+            )
+            return self._recorded_outcome(step_ctx, outcome)
+
+        output = self._run_attempts(step_ctx, fn, encoded_args)
         outcome = self._journal.complete(step_ctx, output)
         if outcome is not None:
             return self._recorded_outcome(step_ctx, outcome)
@@ -545,31 +555,19 @@ class DurableFlowContext(FlowContext):
     def _run_attempts(
         self,
         step_ctx: StepContext,
-        recorded_step: StepRecord | None,
         fn: Callable[..., Any],
         encoded_args: str,
-    ) -> tuple[str | StepResult, StepContext]:
+    ) -> str:
         """Run the step until it succeeds or runs out of retries.
 
-        Returns the encoded result and the step at the attempt that succeeded,
-        or the outcome another worker recorded for a step resumed past its
-        retries. Local inline retries move the step to a new attempt, so the
-        caller must use the returned step, not the one it passed in.
+        Returns the encoded result, which is not yet recorded.
+
+        Raises:
+            StepError: The final attempt failed. It carries the failed attempt,
+                not yet recorded.
         """
         retry = step_ctx.retry
         max_retries = retry.max_retries if retry else 0
-
-        if step_ctx.attempt > max_retries:
-            if recorded_step is None:
-                raise TerminalFlowError(
-                    f"ctx.step({step_ctx.name}) has no recorded start"
-                )
-            return (
-                self._fail_resumed_past_retries(
-                    step_ctx, max_retries, recorded_step.started_at
-                ),
-                step_ctx,
-            )
 
         while True:
             self._raise_if_cancelled()
@@ -609,7 +607,7 @@ class DurableFlowContext(FlowContext):
             self._failure.raise_if_set()
 
             try:
-                return serializers.encode(result), step_ctx
+                return serializers.encode(result)
             except (TypeError, ValueError) as e:
                 # Not retried: another attempt would repeat the function's
                 # side effects and return a result that still can't be encoded.
@@ -622,7 +620,16 @@ class DurableFlowContext(FlowContext):
     def _fail_resumed_past_retries(
         self, step_ctx: StepContext, max_retries: int, started_at: datetime
     ) -> StepResult:
-        """Reuse the last recorded failure without executing another attempt."""
+        """Fail a step resumed past its retries without running it again.
+
+        Returns the outcome another worker recorded first, if this failure's
+        write lost.
+
+        Raises:
+            StepError: The step's last recorded failed attempt, not yet
+                recorded as its outcome.
+            TerminalFlowError: No attempt was recorded, and this failure was.
+        """
         prev_attempts = self._journal.attempts(step_ctx.step_key)
         if prev_attempts:
             final = prev_attempts[-1]
