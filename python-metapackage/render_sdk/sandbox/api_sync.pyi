@@ -186,10 +186,12 @@ from render.sandbox.api_sync import (
     retrieve_sandbox_port as retrieve_sandbox_port,
     retrieve_sandbox_snapshot as retrieve_sandbox_snapshot,
     run_blocking as run_blocking,
+    running_loop as running_loop,
     set_default_sandbox_group as set_default_sandbox_group,
     stat_path as stat_path,
     suspend_sandbox as suspend_sandbox,
     terminate_sandbox as terminate_sandbox,
     update_sandbox_group as update_sandbox_group,
     update_sandbox_group_credential as update_sandbox_group_credential,
+    warm_connect_host as warm_connect_host,
 )

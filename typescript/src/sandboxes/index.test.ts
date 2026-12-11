@@ -526,6 +526,22 @@ describe("SandboxesClient", () => {
   });
 
   describe("create", () => {
+    it("warms the connect host", async () => {
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null));
+      const apiClient = mockApiClient("POST", {
+        status: 201,
+        data: { id: "sbx-123", connectHost: "sbx-123.sandbox.test" },
+      });
+      const client = new SandboxesClient(apiClient, "tea-test");
+
+      await client.create();
+
+      expect(fetchMock).toHaveBeenCalledWith("https://sbx-123.sandbox.test/warmup", {
+        headers: { "User-Agent": expect.any(String) },
+        signal: expect.any(AbortSignal),
+      });
+    });
+
     it.each([
       { type: "deny-all" as const },
       { type: "allow-all" as const },

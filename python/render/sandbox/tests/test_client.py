@@ -1,7 +1,9 @@
+import asyncio
 import gzip
 import io
 import json
 import os
+import queue
 import tarfile
 from typing import cast
 
@@ -804,6 +806,68 @@ def _patch_proxy(mocker, handler):
         "render.sandbox.api.httpx2.AsyncClient",
         return_value=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )
+
+
+@pytest.mark.asyncio
+async def test_create_warms_the_connect_host(mocker):
+    warmed: asyncio.Queue[str] = asyncio.Queue()
+
+    async def api_handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            201, json={**SANDBOX_JSON, "connectHost": "sbx-abc.sandbox.test"}
+        )
+
+    async def proxy_handler(request: httpx2.Request) -> httpx2.Response:
+        warmed.put_nowait(str(request.url))
+        return httpx2.Response(204)
+
+    client = _sandbox_client(api_handler)
+    # Build the API client before patching httpx2.AsyncClient, which it also uses.
+    client.client.get_async_httpx_client()
+    # Exec sends its requests with the proxy client, so the warm-up must use it
+    # too for exec to reuse the connection.
+    _patch_proxy(mocker, proxy_handler)
+
+    await client.create()
+
+    url = await asyncio.wait_for(warmed.get(), timeout=5)
+    assert url == "https://sbx-abc.sandbox.test/warmup"
+
+
+def test_sync_create_warms_the_connect_host(mocker):
+    warmed: queue.Queue[str] = queue.Queue()
+
+    def api_handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            201, json={**SANDBOX_JSON, "connectHost": "sbx-abc.sandbox.test"}
+        )
+
+    def proxy_handler(request: httpx2.Request) -> httpx2.Response:
+        warmed.put_nowait(str(request.url))
+        return httpx2.Response(204)
+
+    client = _sync_sandbox_client(api_handler)
+    # Build the API client before patching httpx2.Client, which it also uses.
+    client.api.client.get_httpx_client()
+    mocker.patch(
+        "render.sandbox.api_sync.httpx2.Client",
+        return_value=httpx2.Client(transport=httpx2.MockTransport(proxy_handler)),
+    )
+
+    client.create()
+
+    assert warmed.get(timeout=5) == "https://sbx-abc.sandbox.test/warmup"
+
+
+def test_proxy_client_is_rebuilt_for_a_new_event_loop():
+    """create warms the proxy client in the caller's loop, and a later
+    asyncio.run must not reuse connections bound to that closed loop."""
+    client = _sandbox_client(_noop_handler)
+
+    async def proxy() -> httpx2.AsyncClient:
+        return client.api._proxy()
+
+    assert asyncio.run(proxy()) is not asyncio.run(proxy())
 
 
 @pytest.mark.asyncio

@@ -60,6 +60,8 @@ SYNTAX_REPLACEMENTS = [
     ("astat_path", "stat_path"),
     ("arun_blocking", "run_blocking"),
     ("_wait.apoll_until", "_wait.poll_until"),
+    ("awarm_connect_host", "warm_connect_host"),
+    ("arunning_loop", "running_loop"),
     ("get_async_httpx_client", "get_httpx_client"),
     ("aiter_lines", "iter_lines"),
     ("aread", "read"),

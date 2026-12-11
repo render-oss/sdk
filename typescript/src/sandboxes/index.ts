@@ -1369,6 +1369,16 @@ export class SandboxesClient {
       await this.apiClient.POST("/sandboxes", { body }),
       inWorkspace("Failed to create sandbox", ownerId),
     );
+    // Connect to the sandbox's proxy host while the sandbox starts. The first request to a new
+    // host is slow, and exec reuses the open connection.
+    if (sandbox.connectHost) {
+      fetch(`https://${sandbox.connectHost}/warmup`, {
+        headers: { "User-Agent": getUserAgent() },
+        signal: AbortSignal.timeout(30_000),
+      })
+        .then((response) => response.arrayBuffer())
+        .catch(() => {});
+    }
     if (!wait) {
       return sandbox;
     }

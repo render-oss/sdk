@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import stat
@@ -140,6 +141,7 @@ from render.sandbox._tar import (
     aiter_tar_gzip,
     astat_path,
 )
+from render.sandbox._warmup import arunning_loop, awarm_connect_host
 from render.sandbox.errors import (
     CredentialNotFoundError,
     ImageInUseError,
@@ -519,10 +521,16 @@ class SandboxApi:
     def __init__(self, client: AuthenticatedClient | Client):
         self.client = client
         self._proxy_client: httpx2.AsyncClient | None = None
+        self._proxy_loop: asyncio.AbstractEventLoop | None = None
 
     def _proxy(self) -> httpx2.AsyncClient:
         """One reusable client for sandbox proxy calls. Each request passes its own timeout."""
-        if self._proxy_client is None:
+        # Connections can't be reused across event loops, so each loop gets its own
+        # client. The old one is dropped unclosed because its loop is gone. In the
+        # generated sync client the loop is always None, so this never rebuilds.
+        loop = arunning_loop()
+        if self._proxy_client is None or self._proxy_loop is not loop:
+            self._proxy_loop = loop
             # No cap on open connections, since exec streams hold one for the
             # whole command. Idle connections kept for reuse stay at 20.
             self._proxy_client = httpx2.AsyncClient(
@@ -598,6 +606,7 @@ class SandboxApi:
             _handle_sandbox_api_error(response, "create sandbox")
         if not isinstance(response.parsed, SandboxDetailResponse):
             raise RenderError("Failed to create sandbox: unexpected response type")
+        awarm_connect_host(self._proxy, _set_or_none(response.parsed.connect_host))
         return _to_sandbox(response.parsed)
 
     async def get(self, sandbox_id: str, owner_id: str) -> Sandbox:
