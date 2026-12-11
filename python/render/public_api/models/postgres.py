@@ -56,6 +56,7 @@ class Postgres:
         environment_id (str | Unset):
         disk_size_gb (int | Unset):
         primary_postgres_id (str | Unset):
+        minor_version (str | Unset):
     """
 
     id: str
@@ -83,6 +84,7 @@ class Postgres:
     environment_id: str | Unset = UNSET
     disk_size_gb: int | Unset = UNSET
     primary_postgres_id: str | Unset = UNSET
+    minor_version: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +149,8 @@ class Postgres:
 
         primary_postgres_id = self.primary_postgres_id
 
+        minor_version = self.minor_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -183,6 +187,8 @@ class Postgres:
             field_dict["diskSizeGB"] = disk_size_gb
         if primary_postgres_id is not UNSET:
             field_dict["primaryPostgresID"] = primary_postgres_id
+        if minor_version is not UNSET:
+            field_dict["minorVersion"] = minor_version
 
         return field_dict
 
@@ -263,6 +269,8 @@ class Postgres:
 
         primary_postgres_id = d.pop("primaryPostgresID", UNSET)
 
+        minor_version = d.pop("minorVersion", UNSET)
+
         postgres = cls(
             id=id,
             ip_allow_list=ip_allow_list,
@@ -289,6 +297,7 @@ class Postgres:
             environment_id=environment_id,
             disk_size_gb=disk_size_gb,
             primary_postgres_id=primary_postgres_id,
+            minor_version=minor_version,
         )
 
         postgres.additional_properties = d

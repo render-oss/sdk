@@ -60,6 +60,7 @@ class PostgresDetail:
         disk_size_gb (int | Unset):
         parameter_overrides (PostgresParameterOverrides | Unset):
         primary_postgres_id (str | Unset):
+        minor_version (str | Unset):
     """
 
     id: str
@@ -89,6 +90,7 @@ class PostgresDetail:
     disk_size_gb: int | Unset = UNSET
     parameter_overrides: PostgresParameterOverrides | Unset = UNSET
     primary_postgres_id: str | Unset = UNSET
+    minor_version: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -161,6 +163,8 @@ class PostgresDetail:
 
         primary_postgres_id = self.primary_postgres_id
 
+        minor_version = self.minor_version
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -201,6 +205,8 @@ class PostgresDetail:
             field_dict["parameterOverrides"] = parameter_overrides
         if primary_postgres_id is not UNSET:
             field_dict["primaryPostgresID"] = primary_postgres_id
+        if minor_version is not UNSET:
+            field_dict["minorVersion"] = minor_version
 
         return field_dict
 
@@ -297,6 +303,8 @@ class PostgresDetail:
 
         primary_postgres_id = d.pop("primaryPostgresID", UNSET)
 
+        minor_version = d.pop("minorVersion", UNSET)
+
         postgres_detail = cls(
             id=id,
             ip_allow_list=ip_allow_list,
@@ -325,6 +333,7 @@ class PostgresDetail:
             disk_size_gb=disk_size_gb,
             parameter_overrides=parameter_overrides,
             primary_postgres_id=primary_postgres_id,
+            minor_version=minor_version,
         )
 
         postgres_detail.additional_properties = d

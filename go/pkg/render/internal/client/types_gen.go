@@ -2666,6 +2666,7 @@ type Postgres struct {
 	HighAvailabilityEnabled bool                      `json:"highAvailabilityEnabled"`
 	Id                      string                    `json:"id"`
 	IpAllowList             []CidrBlockAndDescription `json:"ipAllowList"`
+	MinorVersion            *string                   `json:"minorVersion,omitempty"`
 	Name                    string                    `json:"name"`
 	Owner                   Owner                     `json:"owner"`
 
@@ -2720,6 +2721,7 @@ type PostgresDetail struct {
 	Id                      string                        `json:"id"`
 	IpAllowList             []CidrBlockAndDescription     `json:"ipAllowList"`
 	Maintenance             *externalRef12.MaintenanceRun `json:"maintenance,omitempty"`
+	MinorVersion            *string                       `json:"minorVersion,omitempty"`
 	Name                    string                        `json:"name"`
 	Owner                   Owner                         `json:"owner"`
 	ParameterOverrides      *PostgresParameterOverrides   `json:"parameterOverrides,omitempty"`
