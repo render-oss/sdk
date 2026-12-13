@@ -43,8 +43,9 @@ var (
 	// a truncated archive, an entry that escapes the destination, or a
 	// response encoding the SDK cannot decode.
 	ErrSandboxDownload = errors.New("sandbox download failed")
-	// ErrSandboxExec means an exec stream ended abnormally: no terminal event,
-	// an unknown event type, or unparseable event data.
+	// ErrSandboxExec means a requested execution ID was missing, or an exec
+	// stream ended abnormally: no terminal event, an unknown event type, or
+	// unparseable event data.
 	ErrSandboxExec = errors.New("sandbox exec failed")
 	// ErrSandboxIdleTimeout means an exec or file transfer stream received no
 	// bytes for 45 seconds. It also matches context.DeadlineExceeded.
@@ -165,6 +166,34 @@ type Snapshot struct {
 type SnapshotList struct {
 	Snapshots  []Snapshot
 	NextCursor *string
+}
+
+// SandboxExecOptions configures a streamed sandbox command.
+type SandboxExecOptions struct {
+	// OnExecutionID is called once with the execution ID before the command
+	// is sent. Pass the ID to StopExecution to stop the command. If the
+	// callback cancels the context, the command is not sent.
+	OnExecutionID func(executionID string)
+}
+
+// SandboxExecutionRecord is a command or file transfer in a sandbox, as returned
+// by GetExecution.
+type SandboxExecutionRecord struct {
+	ID        string
+	SandboxID string
+	// Type is "runs" for a command and "files" for a file transfer.
+	Type      string
+	Operation string
+	// UserID is the user that the execution token was created for.
+	UserID string
+	// Command is the command, or the target path for a file transfer. It can
+	// be redacted or truncated, and it is "" if the caller cannot view commands.
+	Command   string
+	StartedAt time.Time
+	// StoppedAt and ExitCode are nil until the execution ends. A command
+	// stopped with StopExecution exits with -1.
+	StoppedAt *time.Time
+	ExitCode  *int
 }
 
 // SandboxExecEvent is a SandboxExecOutput or a SandboxExecExit.
@@ -545,16 +574,91 @@ func (s *SandboxClient) Suspend(ctx context.Context, sandboxID string) error {
 // or more SandboxExecOutput events, then one SandboxExecExit. A non-zero exit
 // code arrives as a SandboxExecExit, not an error. A terminal error reported
 // by the sandbox arrives as a *SandboxExecStreamError. Breaking out of the
-// loop early closes the stream.
+// loop early closes the stream. Closing the stream leaves the command
+// running. Use ExecWithOptions to get the execution ID for StopExecution.
 func (s *SandboxClient) Exec(ctx context.Context, sandboxID, command string) iter.Seq2[SandboxExecEvent, error] {
+	return s.ExecWithOptions(ctx, sandboxID, command, nil)
+}
+
+// ExecWithOptions streams a command like Exec and optionally reports its
+// execution ID. If OnExecutionID is set and the API omits the ID, the
+// iterator yields ErrSandboxExec without sending the command.
+func (s *SandboxClient) ExecWithOptions(ctx context.Context, sandboxID, command string, opts *SandboxExecOptions) iter.Seq2[SandboxExecEvent, error] {
 	return func(yield func(SandboxExecEvent, error) bool) {
-		if err := s.exec(ctx, sandboxID, command, yield); err != nil {
+		if err := s.exec(ctx, sandboxID, command, opts, yield); err != nil {
 			yield(nil, err)
 		}
 	}
 }
 
-func (s *SandboxClient) exec(ctx context.Context, sandboxID, command string, yield func(SandboxExecEvent, error) bool) error {
+// GetExecution returns one command or file transfer in a sandbox. Pass the
+// ID received by OnExecutionID. StopExecution does not wait for the command
+// to exit, so poll GetExecution until ExitCode is set to confirm that it has.
+//
+// A missing sandbox or execution returns an *APIError with status 404.
+func (s *SandboxClient) GetExecution(ctx context.Context, sandboxID, executionID string) (*SandboxExecutionRecord, error) {
+	ownerID, err := s.ownerID()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.client.internal.RetrieveSandboxExecutionWithResponse(ctx, sandboxID, executionID,
+		&client.RetrieveSandboxExecutionParams{OwnerId: &ownerID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to make retrieve sandbox execution request: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, sandboxAPIError("retrieve sandbox execution", resp.HTTPResponse, resp.Body)
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected response format")
+	}
+	return toSandboxExecutionRecord(*resp.JSON200), nil
+}
+
+func toSandboxExecutionRecord(e sandboxes.Execution) *SandboxExecutionRecord {
+	execution := &SandboxExecutionRecord{
+		ID:        e.Id,
+		SandboxID: e.SandboxId,
+		Type:      string(e.Type),
+		Operation: string(e.Operation),
+		UserID:    e.UserId,
+		StartedAt: e.StartedAt,
+		StoppedAt: e.StoppedAt,
+		ExitCode:  e.ExitCode,
+	}
+	if e.Command != nil {
+		execution.Command = *e.Command
+	}
+	return execution
+}
+
+// StopExecution stops one command and leaves the sandbox running. Pass the ID
+// received by OnExecutionID. Stopping an already finished command succeeds.
+// File transfers cannot be stopped.
+//
+// If the stop completes before dispatch, the command cannot start. A
+// subsequent stream for that execution reports exit code -1. For a running
+// command, StopExecution signals its process group without waiting for exit.
+// Processes outside that group can keep running.
+//
+// A missing sandbox or execution returns an *APIError with status 404.
+func (s *SandboxClient) StopExecution(ctx context.Context, sandboxID, executionID string) error {
+	ownerID, err := s.ownerID()
+	if err != nil {
+		return err
+	}
+	resp, err := s.client.internal.StopSandboxExecutionWithResponse(ctx, sandboxID, executionID,
+		&client.StopSandboxExecutionParams{OwnerId: &ownerID})
+	if err != nil {
+		return fmt.Errorf("failed to make stop sandbox execution request: %w", err)
+	}
+	if resp.StatusCode() >= 300 {
+		return sandboxAPIError("stop sandbox execution", resp.HTTPResponse, resp.Body)
+	}
+	return nil
+}
+
+func (s *SandboxClient) exec(ctx context.Context, sandboxID, command string, opts *SandboxExecOptions, yield func(SandboxExecEvent, error) bool) error {
 	ownerID, err := s.ownerID()
 	if err != nil {
 		return err
@@ -569,6 +673,18 @@ func (s *SandboxClient) exec(ctx context.Context, sandboxID, command string, yie
 	}
 	if mint.JSON201 == nil {
 		return fmt.Errorf("unexpected response format")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts != nil && opts.OnExecutionID != nil {
+		if strings.TrimSpace(mint.JSON201.ExecutionId) == "" {
+			return fmt.Errorf("%w: missing execution ID in run token response", ErrSandboxExec)
+		}
+		opts.OnExecutionID(mint.JSON201.ExecutionId)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 
 	payload, err := json.Marshal(map[string]string{"command": command})

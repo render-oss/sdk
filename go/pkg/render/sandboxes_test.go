@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -102,6 +103,235 @@ func TestSandboxAPI(t *testing.T) {
 
 	_, err = sandboxes.Create(ctx, CreateSandboxParams{SnapshotID: "a", SnapshotName: "b"})
 	require.ErrorContains(t, err, "mutually exclusive")
+}
+
+func TestSandboxExecutionID(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	ctx := context.Background()
+	var dispatched, stopped atomic.Int32
+	var reported atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/stream/token", func(w http.ResponseWriter, r *http.Request) {
+		id := map[string]string{
+			"sbx-1": `"executionId":"exe-1",`,
+			"empty": `"executionId":"",`,
+			"blank": `"executionId":" ",`,
+		}[r.PathValue("id")]
+		writeJSON(w, http.StatusCreated, fmt.Sprintf(`{%s"method":"POST","token":"tok","uri":"http://%s/stream"}`, id, r.Host))
+	})
+	mux.HandleFunc("POST /stream", func(w http.ResponseWriter, r *http.Request) {
+		if dispatched.Add(1) == 1 && !reported.Load() {
+			t.Error("command sent before the execution ID was reported")
+		}
+		_, _ = io.WriteString(w, "event: output\ndata: {\"stream\":\"stdout\",\"data\":\"hi\"}\n\nevent: exit\ndata: {\"exit_code\":0}\n\n")
+	})
+	mux.HandleFunc("POST /v1/sandboxes/sbx-1/execs/exe-1/stop", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ownerId") != "tea-1" {
+			t.Error("stop request missing workspace ID")
+		}
+		stopped.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	c, err := NewClient(WithBaseURL(server.URL), WithToken("t"), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+
+	var ids []string
+	opts := &SandboxExecOptions{OnExecutionID: func(id string) {
+		ids = append(ids, id)
+		reported.Store(true)
+	}}
+	stream := c.Sandboxes.ExecWithOptions(ctx, "sbx-1", "echo hi", opts)
+	require.Empty(t, ids)
+	for event, err := range stream {
+		require.NoError(t, err)
+		require.Equal(t, SandboxExecOutput{Stream: "stdout", Data: "hi"}, event)
+		break
+	}
+	require.Equal(t, []string{"exe-1"}, ids)
+	require.Zero(t, stopped.Load(), "closing a stream must not stop its command")
+	require.NoError(t, c.Sandboxes.StopExecution(ctx, "sbx-1", ids[0]))
+	require.EqualValues(t, 1, stopped.Load())
+
+	for _, sandboxID := range []string{"missing", "empty", "blank"} {
+		var last error
+		for _, err := range c.Sandboxes.ExecWithOptions(ctx, sandboxID, "echo hi", opts) {
+			last = err
+		}
+		require.ErrorIs(t, last, ErrSandboxExec)
+	}
+	require.Equal(t, []string{"exe-1"}, ids)
+	require.EqualValues(t, 1, dispatched.Load())
+
+	// Existing callers can still run commands if the API omits the ID.
+	for _, err := range c.Sandboxes.Exec(ctx, "missing", "echo hi") {
+		require.NoError(t, err)
+	}
+	require.EqualValues(t, 2, dispatched.Load())
+}
+
+type runTokenBody struct {
+	io.Reader
+	onClose func()
+}
+
+func (b runTokenBody) Close() error {
+	b.onClose()
+	return nil
+}
+
+type runTokenTransport struct {
+	onClose func()
+	paths   []string
+}
+
+func (tr *runTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	tr.paths = append(tr.paths, req.URL.Path)
+	if req.URL.Path == "/stream" {
+		return nil, errors.New("command sent after cancellation")
+	}
+	return &http.Response{
+		StatusCode: http.StatusCreated,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body: runTokenBody{
+			Reader:  strings.NewReader(`{"executionId":"exe-1","method":"POST","token":"tok","uri":"https://proxy.test/stream"}`),
+			onClose: tr.onClose,
+		},
+	}, nil
+}
+
+func TestSandboxExecCanceledBeforeDispatch(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	c, err := NewClient(WithBaseURL("https://api.test"), WithToken("t"), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name             string
+		opts             *SandboxExecOptions
+		withCallback     bool
+		cancelInCallback bool
+	}{
+		{name: "nil options"},
+		{name: "empty options", opts: &SandboxExecOptions{}},
+		{name: "before callback", withCallback: true},
+		{name: "in callback", withCallback: true, cancelInCallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			// The generated client closes the response body after decoding the token.
+			tr := &runTokenTransport{onClose: func() {
+				if !tc.cancelInCallback {
+					cancel()
+				}
+			}}
+			original := http.DefaultTransport
+			http.DefaultTransport = tr
+			defer func() { http.DefaultTransport = original }()
+
+			var reported bool
+			opts := tc.opts
+			if tc.withCallback {
+				opts = &SandboxExecOptions{OnExecutionID: func(string) {
+					reported = true
+					cancel()
+				}}
+			}
+			var last error
+			for event, err := range c.Sandboxes.ExecWithOptions(ctx, "sbx-1", "true", opts) {
+				require.Nil(t, event)
+				last = err
+			}
+			require.Equal(t, tc.cancelInCallback, reported)
+			require.Equal(t, []string{"/v1/sandboxes/sbx-1/runs/stream/token"}, tr.paths)
+			require.ErrorIs(t, last, context.Canceled)
+		})
+	}
+}
+
+func TestSandboxStopExecutionBeforeFirstOutput(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	started := make(chan struct{})
+	stopped := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/sandboxes/sbx-1/runs/stream/token", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusCreated, fmt.Sprintf(`{"executionId":"exe-1","method":"POST","token":"tok","uri":"http://%s/stream"}`, r.Host))
+	})
+	mux.HandleFunc("POST /stream", func(w http.ResponseWriter, r *http.Request) {
+		// Withhold even the response headers until the stop request arrives.
+		close(started)
+		select {
+		case <-stopped:
+			_, _ = io.WriteString(w, "event: exit\ndata: {\"exit_code\":-1}\n\n")
+		case <-ctx.Done():
+		}
+	})
+	mux.HandleFunc("POST /v1/sandboxes/sbx-1/execs/exe-1/stop", func(w http.ResponseWriter, r *http.Request) {
+		close(stopped)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	c, err := NewClient(WithBaseURL(server.URL), WithToken("t"), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+
+	stopResult := make(chan error, 1)
+	opts := &SandboxExecOptions{OnExecutionID: func(id string) {
+		go func() {
+			select {
+			case <-started:
+				stopResult <- c.Sandboxes.StopExecution(ctx, "sbx-1", id)
+			case <-ctx.Done():
+			}
+		}()
+	}}
+	var events []SandboxExecEvent
+	for event, err := range c.Sandboxes.ExecWithOptions(ctx, "sbx-1", "sleep 60", opts) {
+		require.NoError(t, err)
+		events = append(events, event)
+	}
+	require.Equal(t, []SandboxExecEvent{SandboxExecExit{ExitCode: -1}}, events)
+	require.NoError(t, <-stopResult)
+}
+
+func TestSandboxStopExecutionErrors(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	for _, tc := range []struct {
+		status  int
+		message string
+	}{
+		{http.StatusNotFound, "not found"},
+		{http.StatusServiceUnavailable, "sandbox command is currently unavailable"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Render-Request-Id", "req-stop")
+				writeJSON(w, tc.status, fmt.Sprintf(`{"message":%q}`, tc.message))
+			}))
+			t.Cleanup(server.Close)
+			c, err := NewClient(WithBaseURL(server.URL), WithToken("t"), WithOwnerID("tea-1"))
+			require.NoError(t, err)
+
+			err = c.Sandboxes.StopExecution(t.Context(), "sbx-1", "exe-1")
+			var apiErr *APIError
+			require.ErrorAs(t, err, &apiErr)
+			require.Equal(t, tc.status, apiErr.StatusCode)
+			require.Empty(t, apiErr.Code)
+			require.Equal(t, tc.message, apiErr.Message)
+			require.Equal(t, "req-stop", apiErr.RequestID)
+			require.NotErrorIs(t, err, ErrSandboxNotFound)
+		})
+	}
 }
 
 func TestSandboxExec(t *testing.T) {
@@ -1286,4 +1516,60 @@ func TestSuspendedGroupErrorFromEverySandboxCall(t *testing.T) {
 			require.ErrorIs(t, err, ErrSandboxGroupSuspended)
 		})
 	}
+}
+
+func TestSandboxGetExecution(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	records := []string{
+		`{"id":"exe-1","sandboxId":"sbx-1","type":"runs","operation":"stream","userId":"usr-1","startedAt":"2026-01-01T01:00:00Z","command":"sleep 60"}`,
+		`{"id":"exe-1","sandboxId":"sbx-1","type":"runs","operation":"stream","userId":"usr-1","startedAt":"2026-01-01T01:00:00Z","stoppedAt":"2026-01-01T01:00:01Z","exitCode":-1}`,
+	}
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodGet, r.Method)
+		require.Equal(t, "/v1/sandboxes/sbx-1/execs/exe-1", r.URL.Path)
+		require.Equal(t, "tea-1", r.URL.Query().Get("ownerId"))
+		writeJSON(w, http.StatusOK, records[calls.Add(1)-1])
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewClient(WithBaseURL(server.URL), WithToken("t"), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+
+	running, err := c.Sandboxes.GetExecution(t.Context(), "sbx-1", "exe-1")
+	require.NoError(t, err)
+	require.Equal(t, &SandboxExecutionRecord{
+		ID:        "exe-1",
+		SandboxID: "sbx-1",
+		Type:      "runs",
+		Operation: "stream",
+		UserID:    "usr-1",
+		Command:   "sleep 60",
+		StartedAt: time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC),
+	}, running)
+
+	stopped, err := c.Sandboxes.GetExecution(t.Context(), "sbx-1", "exe-1")
+	require.NoError(t, err)
+	require.Equal(t, time.Date(2026, 1, 1, 1, 0, 1, 0, time.UTC), *stopped.StoppedAt)
+	require.Equal(t, -1, *stopped.ExitCode)
+	require.Empty(t, stopped.Command)
+}
+
+func TestSandboxGetExecutionNotFound(t *testing.T) {
+	t.Setenv(UseLocalDev, "")
+	t.Setenv(LocalDevURL, "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Render-Request-Id", "req-get")
+		writeJSON(w, http.StatusNotFound, `{"message":"not found"}`)
+	}))
+	t.Cleanup(server.Close)
+	c, err := NewClient(WithBaseURL(server.URL), WithToken("t"), WithOwnerID("tea-1"))
+	require.NoError(t, err)
+
+	_, err = c.Sandboxes.GetExecution(t.Context(), "sbx-1", "exe-1")
+	require.NotErrorIs(t, err, ErrSandboxNotFound)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusNotFound, apiErr.StatusCode)
+	require.Equal(t, "req-get", apiErr.RequestID)
 }
