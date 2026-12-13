@@ -1580,7 +1580,7 @@ export interface components {
             buildId?: components["schemas"]["sandboxBuildId"];
             /** @description The name of the build to create the sandbox from instead of the base image. Uses the newest successful build with this name in the sandbox group. Cannot be combined with `buildId`, `snapshotId`, or `snapshotName`. */
             buildName?: string;
-            /** @description Shared filesystems to mount in the sandbox. At most one is supported. */
+            /** @description Shared filesystems to mount in the sandbox. Each shared filesystem may appear once, and no mount path may equal or lie inside another. */
             sharedFilesystems?: components["schemas"]["sandboxSharedFilesystem"][];
         };
         sandboxExposedPort: {
@@ -3120,6 +3120,7 @@ export interface operations {
              *     - `invalid_sandbox_plan`: The plan is not supported. The error message lists accepted plans.
              *     - `invalid_timeout_seconds`: A nonzero `timeoutSeconds` is outside the range of 60 to the workspace's maximum, which defaults to 2592000 (30 days).
              *     - `invalid_idle_timeout_seconds`: A nonzero `idleTimeoutSeconds` is outside the range of 60 to 86400 (24 hours).
+             *     - `invalid_port`: `exposed_ports` lists more than 10 ports, or an entry has a protocol other than `tcp`, a missing port or one outside 1-65535, or a port that another entry repeats.
              */
             400: {
                 headers: {
@@ -3409,7 +3410,11 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
-            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            /**
+             * @description The sandbox is unavailable, or the workspace can't use sandbox ingress.
+             *
+             *     - `sandbox_ingress_not_found`: The sandbox doesn't exist, has terminated, isn't visible to the caller, or its workspace can't use sandbox ingress.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3447,7 +3452,11 @@ export interface operations {
                     "application/json": components["schemas"]["sandboxExposedPort"];
                 };
             };
-            /** @description The port is outside the supported range. */
+            /**
+             * @description The port is outside the supported range.
+             *
+             *     - `invalid_port`: The port is outside 1-65535.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3458,7 +3467,12 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
-            /** @description The sandbox is unavailable, or the port isn't exposed. */
+            /**
+             * @description The sandbox is unavailable, or the port isn't exposed.
+             *
+             *     - `sandbox_ingress_not_found`: The sandbox doesn't exist, has terminated, isn't visible to the caller, or its workspace can't use sandbox ingress.
+             *     - `port_not_exposed`: The port isn't exposed.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3496,7 +3510,11 @@ export interface operations {
                     "application/json": components["schemas"]["sandboxExposedPort"];
                 };
             };
-            /** @description The port is outside the supported range. */
+            /**
+             * @description The port is outside the supported range.
+             *
+             *     - `invalid_port`: The port is outside 1-65535.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3507,7 +3525,11 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
-            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            /**
+             * @description The sandbox is unavailable, or the workspace can't use sandbox ingress.
+             *
+             *     - `sandbox_ingress_not_found`: The sandbox doesn't exist, has terminated, isn't visible to the caller, or its workspace can't use sandbox ingress.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3516,7 +3538,12 @@ export interface operations {
                     "application/json": components["schemas"]["error"];
                 };
             };
-            /** @description The port limit was reached, or the sandbox has errored. */
+            /**
+             * @description The port limit was reached, the sandbox group is suspended, or the sandbox has errored.
+             *
+             *     - `port_limit_exceeded`: The sandbox already exposes as many ports as its limit allows. The response includes `limit` and `usage`. Hide a port before exposing another.
+             *     - `sandbox_group_suspended`: The sandbox group is suspended.
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3527,7 +3554,11 @@ export interface operations {
             };
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
-            /** @description The port configuration could not be applied or confirmed. */
+            /**
+             * @description The port configuration could not be applied or confirmed.
+             *
+             *     - `port_routing_unavailable`: The routing change failed or couldn't be confirmed. Retry the request.
+             */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3561,7 +3592,11 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The port is outside the supported range. */
+            /**
+             * @description The port is outside the supported range.
+             *
+             *     - `invalid_port`: The port is outside 1-65535.
+             */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3572,7 +3607,11 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
-            /** @description The sandbox is unavailable, or the workspace can't use sandbox ingress. */
+            /**
+             * @description The sandbox is unavailable, or the workspace can't use sandbox ingress.
+             *
+             *     - `sandbox_ingress_not_found`: The sandbox doesn't exist, has terminated, isn't visible to the caller, or its workspace can't use sandbox ingress.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -3584,7 +3623,11 @@ export interface operations {
             409: components["responses"]["409Conflict"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
-            /** @description The port configuration could not be applied or confirmed. */
+            /**
+             * @description The port configuration could not be applied or confirmed.
+             *
+             *     - `port_routing_unavailable`: The routing change failed or couldn't be confirmed. Retry the request.
+             */
             503: {
                 headers: {
                     [name: string]: unknown;

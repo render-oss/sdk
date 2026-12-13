@@ -51,8 +51,8 @@ class SandboxPOST:
         build_name (str | Unset): The name of the build to create the sandbox from instead of the base image. Uses the
             newest successful build with this name in the sandbox group. Cannot be combined with `buildId`, `snapshotId`, or
             `snapshotName`.
-        shared_filesystems (list[SandboxSharedFilesystem] | Unset): Shared filesystems to mount in the sandbox. At most
-            one is supported.
+        shared_filesystems (list[SandboxSharedFilesystem] | Unset): Shared filesystems to mount in the sandbox. Each
+            shared filesystem may appear once, and no mount path may equal or lie inside another.
     """
 
     owner_id: str
