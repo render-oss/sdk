@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.15.0] - 2026-12-14
+
+### Added
+
+- (Sandboxes) `ClientError` and `ServerError` have `request_id`, `retry_after` and `rate_limit`, read from the response's `render-request-id` (or `Rndr-ID`), `Retry-After` and `RateLimit-*` headers. Each is `None` when the response didn't carry it. `RateLimit` is in `render.client.errors`.
+- (REST API) `link_services_to_build_source` links services to a build source.
+- (REST API) Postgres metrics: `get_postgres_database_size`, `get_postgres_load`, `get_postgres_replication_slot_active`, `get_postgres_replication_slot_lag`, `get_postgres_replication_slot_retained_wal`, `get_postgres_transaction_id_exhaustion` and `get_postgres_transaction_id_exhaustion_limit`.
+- (REST API) `Postgres` and `PostgresDetail` have `minor_version` and `password_encryption`. `PostgresPATCHInput` accepts `password_encryption`.
+- (REST API) `list_task_runs` accepts `environment`, `project` and `region`.
+
+### Changed
+
+- (Sandboxes) The first `exec()` after `sandboxes.create()` is faster. While the sandbox starts, the client opens a connection to the sandbox's host, and `exec()` reuses it.
+- (Shared filesystems) A sandbox can mount several shared filesystems. Pass more than one mount to `sandboxes.create()`. Before, the docs said a sandbox could mount at most one. This is a documentation change.
+
+### Fixed
+
+- (REST API) `EventType` accepts `workflow_version_ended`, so `retrieve_event`, `list_webhook_events` and the webhook calls parse that event type instead of raising `ValueError`.
+
 ## [1.14.0] - 2026-12-08
 
 ### Added

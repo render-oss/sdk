@@ -4,6 +4,18 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] - 2026-12-14
+
+### Added
+
+- (Sandboxes) `ClientError` and `ServerError` have `requestId`, `retryAfter` and `rateLimit`, read from the response's `render-request-id` (or `Rndr-ID`), `Retry-After` and `RateLimit-*` headers. Each is `undefined` when the response didn't carry it.
+- (REST API) Generated types include linking services to a build source, the Postgres metrics endpoints, Postgres `minorVersion` and `passwordEncryption`, the `workflow_version_ended` event, and the `environment`, `project` and `region` filters on task runs.
+
+### Changed
+
+- (Sandboxes) The first `exec()` after `sandboxes.create()` is faster. While the sandbox starts, the client opens a connection to the sandbox's host, and `exec()` reuses it.
+- (Shared filesystems) A sandbox can mount several shared filesystems. Pass more than one mount to `sandboxes.create()`. Before, the docs said a sandbox could mount at most one. This is a documentation change.
+
 ## [1.15.0] - 2026-12-08
 
 ### Changed
