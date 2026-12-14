@@ -110,7 +110,7 @@ def handle_http_error(response: httpx2.Response, operation: str) -> None:
         if 400 <= response.status_code < 500:
             raise ClientError(full_message, status_code=response.status_code, **context)
         elif response.status_code >= 500:
-            raise ServerError(full_message, **context)
+            raise ServerError(full_message, status_code=response.status_code, **context)
 
 
 def storage_error_message(status_code: int) -> str:
@@ -170,7 +170,7 @@ def handle_storage_http_error(response: httpx2.Response, operation: str) -> None
         if 400 <= response.status_code < 500:
             raise ClientError(full_message, status_code=response.status_code)
         elif response.status_code >= 500:
-            raise ServerError(full_message)
+            raise ServerError(full_message, status_code=response.status_code)
 
 
 def handle_httpx_exception(exc: Exception, operation: str = "HTTP request") -> NoReturn:
@@ -234,16 +234,20 @@ def handle_api_error(
         if raw_code is not None and not isinstance(raw_code, Unset):
             code = raw_code
     elif response.parsed is None and response.content:
-        # Parsed is None (e.g., 400 not handled) - try to extract from raw content
+        # Parsed is None for an undocumented status, or for a body that is not
+        # the documented JSON. Read the raw content instead.
         try:
             error_data = json.loads(response.content)
-            if isinstance(error_data, dict):
-                message = error_data.get("message")
-                error_id = error_data.get("id")
-                raw_code = error_data.get("code")
-                code = raw_code if isinstance(raw_code, str) else None
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            pass
+        except ValueError:  # JSONDecodeError and UnicodeDecodeError
+            error_data = None
+        if isinstance(error_data, dict):
+            message = error_data.get("message")
+            error_id = error_data.get("id")
+            raw_code = error_data.get("code")
+            code = raw_code if isinstance(raw_code, str) else None
+        else:
+            # An edge proxy sends plain text or HTML. That text is the message.
+            message = response.content.decode(errors="replace").strip()
 
     # Fallback to generic message if not available
     if not message:
@@ -264,7 +268,7 @@ def handle_api_error(
                 full_message, code=code, status_code=response.status_code, **context
             )
         elif response.status_code >= 500:
-            raise ServerError(full_message, **context)
+            raise ServerError(full_message, status_code=response.status_code, **context)
     else:
         raise ClientError(full_message, code=code)
 

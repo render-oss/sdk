@@ -2236,3 +2236,70 @@ def test_sync_rate_limited_create_carries_the_response_headers():
         client.create()
     assert exc.value.request_id == "req-1"
     assert exc.value.retry_after == 7
+
+
+# An edge proxy, not the API, can send an error with a plain text body.
+_TEXT_ERROR_CALLS = {**_HEADER_CALLS, "list": lambda client: client.list()}
+_SYNC_TEXT_ERROR_CALLS = {
+    "create": lambda client: client.create(),
+    "from_id": lambda client: client.from_id("sbx-123"),
+    "list": lambda client: client.list(),
+}
+_TEXT_ERRORS = [(429, RateLimitError), (503, ServerError)]
+
+
+def _text_error_handler(status_code):
+    def handler(request):
+        headers = {"render-request-id": "req-1", "Retry-After": "7"}
+        return httpx2.Response(status_code, text="upstream says no", headers=headers)
+
+    return handler
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status_code", "error_type"), _TEXT_ERRORS)
+@pytest.mark.parametrize(
+    "call", _TEXT_ERROR_CALLS.values(), ids=list(_TEXT_ERROR_CALLS)
+)
+async def test_an_error_with_a_text_body_keeps_the_status_and_headers(
+    call, status_code, error_type
+):
+    client = _sandbox_client(_text_error_handler(status_code))
+    with pytest.raises(error_type, match="upstream says no") as exc:
+        await call(client)
+    assert exc.value.status_code == status_code
+    assert exc.value.request_id == "req-1"
+    assert exc.value.retry_after == 7
+
+
+@pytest.mark.parametrize(("status_code", "error_type"), _TEXT_ERRORS)
+@pytest.mark.parametrize(
+    "call", _SYNC_TEXT_ERROR_CALLS.values(), ids=list(_SYNC_TEXT_ERROR_CALLS)
+)
+def test_sync_error_with_a_text_body_keeps_the_status_and_headers(
+    call, status_code, error_type
+):
+    client = _sync_sandbox_client(_text_error_handler(status_code))
+    with pytest.raises(error_type, match="upstream says no") as exc:
+        call(client)
+    assert exc.value.status_code == status_code
+    assert exc.value.request_id == "req-1"
+    assert exc.value.retry_after == 7
+
+
+@pytest.mark.asyncio
+async def test_a_not_found_with_a_text_body_is_sandbox_not_found():
+    client = _sandbox_client(_text_error_handler(404))
+    with pytest.raises(SandboxNotFoundError) as exc:
+        await client.from_id("sbx-123")
+    assert exc.value.request_id == "req-1"
+
+
+@pytest.mark.asyncio
+async def test_a_success_with_a_text_body_is_a_non_json_error():
+    async def handler(request):
+        return httpx2.Response(200, text="<html>maintenance</html>")
+
+    client = _sandbox_client(handler)
+    with pytest.raises(RenderError, match="non-JSON response"):
+        await client.from_id("sbx-123")

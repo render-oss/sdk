@@ -92,16 +92,18 @@ class ServerError(RenderError):
     """Exception for server errors. This is returned when the
     client makes a request to the API and the API returns a 5xx error.
 
-    request_id, retry_after and rate_limit are as on ClientError."""
+    status_code, request_id, retry_after and rate_limit are as on ClientError."""
 
     def __init__(
         self,
         *args: object,
+        status_code: int | None = None,
         request_id: str | None = None,
         retry_after: int | None = None,
         rate_limit: RateLimit | None = None,
     ) -> None:
         super().__init__(*args)
+        self.status_code = status_code
         self.request_id = request_id
         self.retry_after = retry_after
         self.rate_limit = rate_limit

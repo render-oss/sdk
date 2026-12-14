@@ -121,6 +121,23 @@ def test_error_handlers_set_the_status_code_on_client_errors(status_code):
         assert excinfo.value.status_code == status_code
 
 
+@pytest.mark.parametrize("status_code", [500, 503])
+def test_error_handlers_set_the_status_code_on_server_errors(status_code):
+    httpx_response = httpx2.Response(status_code=status_code, text="error")
+    api_response = Response(
+        status_code=status_code, content=b"error", headers={}, parsed=None
+    )
+
+    for raise_error in (
+        lambda: handle_http_error(httpx_response, "API request"),
+        lambda: handle_storage_http_error(httpx_response, "upload"),
+        lambda: handle_api_error(api_response, "API request"),
+    ):
+        with pytest.raises(ServerError) as excinfo:
+            raise_error()
+        assert excinfo.value.status_code == status_code
+
+
 def test_handle_http_error_5xx():
     response = httpx2.Response(
         status_code=500,
@@ -235,15 +252,14 @@ def test_handle_api_error_ignores_non_string_code_in_content():
     assert excinfo.value.code is None
 
 
-def test_handle_api_error_fallback_when_content_is_not_json():
-    """When parsed is None and content is not JSON, should use fallback message."""
+def test_handle_api_error_uses_a_text_body_as_the_message():
     response = Response(
         status_code=400,
-        content=b"Not a JSON response",
+        content=b"Not a JSON response\n",
         headers={},
         parsed=None,
     )
-    with pytest.raises(ClientError, match="API request failed: Unknown error occurred"):
+    with pytest.raises(ClientError, match="API request failed: Not a JSON response$"):
         handle_api_error(response, "API request")
 
 
@@ -438,6 +454,7 @@ def test_error_handlers_carry_the_response_headers(
 ):
     with pytest.raises(error_type) as excinfo:
         raise_error(status_code)
+    assert excinfo.value.status_code == status_code
     assert excinfo.value.request_id == "req-1"
     assert excinfo.value.retry_after == 7
     assert excinfo.value.rate_limit == RateLimit(limit=100, remaining=0, reset=7)

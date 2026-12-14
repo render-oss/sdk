@@ -1421,7 +1421,10 @@ def _raise_sandbox_http_error(
     sandbox_id: str, response: httpx2.Response, body: str, action: str
 ) -> NoReturn:
     status_code = response.status_code
-    context = error_context(response.headers)
+    context: dict[str, Any] = {
+        "status_code": status_code,
+        **error_context(response.headers),
+    }
     message = f"{action} failed with status {status_code}"
     if body:
         message = f"{message}: {body}"
