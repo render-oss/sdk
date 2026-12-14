@@ -295,7 +295,7 @@ export type SandboxCreateInput = SandboxSourceInput & {
    */
   exposePorts?: number[];
   /**
-   * Shared filesystems to mount, like `[{ name: "data", mountPath: "/data" }]`. At most one.
+   * Shared filesystems to mount, like `[{ name: "data", mountPath: "/data" }]`.
    * Shared filesystems are currently in alpha and the API is subject to change.
    */
   sharedFilesystems?: SandboxSharedFilesystem[];

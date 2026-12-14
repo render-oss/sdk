@@ -78,8 +78,6 @@ filesystems, err := client.SharedFilesystems.List(ctx)
 name, it returns that filesystem. If that filesystem is in a different region,
 `Create` returns an `*APIError` with `StatusCode` 409.
 
-A sandbox can mount at most one shared filesystem.
-
 ## Development
 
 ### Generating the OpenAPI spec

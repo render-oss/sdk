@@ -240,7 +240,7 @@ type CreateSandboxParams struct {
 	// version with that name in the sandbox group. Mutually exclusive with the
 	// snapshot fields.
 	Image string
-	// SharedFilesystems are mounted in the sandbox. The API accepts at most one.
+	// SharedFilesystems are mounted in the sandbox.
 	// Shared filesystems are currently in alpha and the API is subject to change.
 	SharedFilesystems []SharedFilesystemMount
 }

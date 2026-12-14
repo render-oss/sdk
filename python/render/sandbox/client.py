@@ -146,7 +146,7 @@ class SandboxClient:
         shared_filesystems mounts workspace shared filesystems by name, like
         ``[SharedFilesystemMount(name="data", mount_path="/data")]``. The first
         sandbox to use a name creates the filesystem, and later sandboxes in the
-        workspace that use the same name share it. The API accepts at most one.
+        workspace that use the same name share it.
         Shared filesystems are currently in alpha and the API is subject to change.
 
         wait returns the sandbox only once it is running, as wait_until_running
