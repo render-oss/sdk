@@ -7,7 +7,7 @@ import httpx2
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...models.patch_route_response_200 import PatchRouteResponse200
+from ...models.route import Route
 from ...models.route_patch import RoutePatch
 from ...types import Response
 
@@ -36,13 +36,16 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(
-    *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Error | PatchRouteResponse200 | None:
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Error | Route | None:
     if response.status_code == 200:
-        response_200 = PatchRouteResponse200.from_dict(response.json())
+        response_200 = Route.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 400:
+        response_400 = Error.from_dict(response.json())
+
+        return response_400
 
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
@@ -58,11 +61,6 @@ def _parse_response(
         response_404 = Error.from_dict(response.json())
 
         return response_404
-
-    if response.status_code == 406:
-        response_406 = Error.from_dict(response.json())
-
-        return response_406
 
     if response.status_code == 410:
         response_410 = Error.from_dict(response.json())
@@ -90,9 +88,7 @@ def _parse_response(
         return None
 
 
-def _build_response(
-    *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[Error | PatchRouteResponse200]:
+def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Error | Route]:
     try:
         parsed = _parse_response(client=client, response=response)
     except (KeyError, TypeError, ValueError):
@@ -116,7 +112,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RoutePatch,
-) -> Response[Error | PatchRouteResponse200]:
+) -> Response[Error | Route]:
     """Update redirect/rewrite rule priority
 
      Update the priority for a particular redirect/rewrite rule.
@@ -137,7 +133,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PatchRouteResponse200]
+        Response[Error | Route]
     """
 
     kwargs = _get_kwargs(
@@ -159,7 +155,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: RoutePatch,
-) -> Error | PatchRouteResponse200 | None:
+) -> Error | Route | None:
     """Update redirect/rewrite rule priority
 
      Update the priority for a particular redirect/rewrite rule.
@@ -180,7 +176,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PatchRouteResponse200
+        Error | Route
     """
 
     return sync_detailed(
@@ -197,7 +193,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RoutePatch,
-) -> Response[Error | PatchRouteResponse200]:
+) -> Response[Error | Route]:
     """Update redirect/rewrite rule priority
 
      Update the priority for a particular redirect/rewrite rule.
@@ -218,7 +214,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | PatchRouteResponse200]
+        Response[Error | Route]
     """
 
     kwargs = _get_kwargs(
@@ -238,7 +234,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: RoutePatch,
-) -> Error | PatchRouteResponse200 | None:
+) -> Error | Route | None:
     """Update redirect/rewrite rule priority
 
      Update the priority for a particular redirect/rewrite rule.
@@ -259,7 +255,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | PatchRouteResponse200
+        Error | Route
     """
 
     return (

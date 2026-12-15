@@ -21,11 +21,12 @@ class FlowRunStep:
         seq (int): The step's position in the flow run. Steps are numbered densely in the order the flow started them.
         step_key (str): The SDK's key for the step.
         type_ (FlowRunStepType): The kind of step. `inline` runs a function inside the flow's process and retries in
-            place. `detached` runs a registered task as its own task run. `sleep` is a durable sleep.
+            place. `detached` runs a registered task as its own task run. `sleep` is a durable sleep. `signal` waits for a
+            signal sent to the flow run.
         status (FlowRunStepStatus): `running` until the step records an outcome, then `succeeded` or `failed`.
         started_at (datetime.datetime):
-        name (str | Unset): For inline steps, the function's name. For detached steps, the task's registered name.
-            Omitted for sleep steps.
+        name (str | Unset): The function, task or signal channel the step refers to. Omitted for steps that have none,
+            such as sleeps.
         completed_at (datetime.datetime | Unset):
         wake_at (datetime.datetime | Unset): For sleep steps, when the sleep ends.
         child_task_run_id (str | Unset): For detached steps, the ID of the task run the step started. Example:

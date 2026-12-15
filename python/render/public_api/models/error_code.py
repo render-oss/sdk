@@ -7,6 +7,7 @@ class ErrorCode(StrEnum):
     BUILD_SOURCE_REGION_MISMATCH = "build_source_region_mismatch"
     CURSOR_ORIGIN_RECEIPT_EXPIRED = "cursor_origin_receipt_expired"
     CURSOR_ORIGIN_RECEIPT_INVALID = "cursor_origin_receipt_invalid"
+    DEFAULT_SANDBOX_GROUP_NOT_ALLOWED_IN_ENVIRONMENT = "default_sandbox_group_not_allowed_in_environment"
     DEFAULT_SANDBOX_GROUP_NOT_DELETABLE = "default_sandbox_group_not_deletable"
     DUPLICATE_SAVED_SEARCH_NAME = "duplicate_saved_search_name"
     IMAGE_IN_USE = "image_in_use"

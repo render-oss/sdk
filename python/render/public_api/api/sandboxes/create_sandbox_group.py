@@ -109,7 +109,8 @@ def sync_detailed(
 ) -> Response[Error | SandboxGroup]:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -140,7 +141,8 @@ def sync(
 ) -> Error | SandboxGroup | None:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -166,7 +168,8 @@ async def asyncio_detailed(
 ) -> Response[Error | SandboxGroup]:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.
@@ -195,7 +198,8 @@ async def asyncio(
 ) -> Error | SandboxGroup | None:
     """Create sandbox group
 
-     Create a sandbox group. The first group in a workspace becomes its default.
+     Create a sandbox group. The first group created outside an environment becomes the workspace's
+    default.
 
     Args:
         body (SandboxGroupPOST): The sandbox group to create.

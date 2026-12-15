@@ -7,7 +7,7 @@ from render.public_api.api.workflow_tasks.create_task import (
     HTTPStatus as HTTPStatus,
     Response as Response,
     RunTask as RunTask,
-    TaskRun as TaskRun,
+    TaskRunDetails as TaskRunDetails,
     _build_response as _build_response,
     _get_kwargs as _get_kwargs,
     _parse_response as _parse_response,

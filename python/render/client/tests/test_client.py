@@ -33,12 +33,12 @@ def mock_task_run(mocker):
     return TaskRun(
         id="trn-test123",
         status=TaskRunStatus.RUNNING,
-        completed_at=None,
+        completed_at=UNSET,
         parent_task_run_id=None,
         root_task_run_id=None,
         retries=0,
         attempts=[],
-        started_at=None,
+        started_at=UNSET,
         task_id=None,
     )
 

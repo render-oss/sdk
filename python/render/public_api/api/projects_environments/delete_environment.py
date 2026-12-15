@@ -38,10 +38,20 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
         return response_401
 
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
+
     if response.status_code == 404:
         response_404 = Error.from_dict(response.json())
 
         return response_404
+
+    if response.status_code == 409:
+        response_409 = Error.from_dict(response.json())
+
+        return response_409
 
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
@@ -94,6 +104,9 @@ def sync_detailed(
     Requires the environment to be empty (i.e., it must contain no services or other resources).
     Otherwise, deletion fails with a `409` response.
 
+    A project's last environment can't be deleted: deletion fails with a `409` response. Delete the
+    project instead.
+
     To delete a non-empty environment, do one of the following:
     - First move or delete all contained services and other resources.
     - Delete the environment in the [Render Dashboard](https://dashboard.render.com).
@@ -132,6 +145,9 @@ def sync(
     Requires the environment to be empty (i.e., it must contain no services or other resources).
     Otherwise, deletion fails with a `409` response.
 
+    A project's last environment can't be deleted: deletion fails with a `409` response. Delete the
+    project instead.
+
     To delete a non-empty environment, do one of the following:
     - First move or delete all contained services and other resources.
     - Delete the environment in the [Render Dashboard](https://dashboard.render.com).
@@ -164,6 +180,9 @@ async def asyncio_detailed(
 
     Requires the environment to be empty (i.e., it must contain no services or other resources).
     Otherwise, deletion fails with a `409` response.
+
+    A project's last environment can't be deleted: deletion fails with a `409` response. Delete the
+    project instead.
 
     To delete a non-empty environment, do one of the following:
     - First move or delete all contained services and other resources.
@@ -200,6 +219,9 @@ async def asyncio(
 
     Requires the environment to be empty (i.e., it must contain no services or other resources).
     Otherwise, deletion fails with a `409` response.
+
+    A project's last environment can't be deleted: deletion fails with a `409` response. Delete the
+    project instead.
 
     To delete a non-empty environment, do one of the following:
     - First move or delete all contained services and other resources.

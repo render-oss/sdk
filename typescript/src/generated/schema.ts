@@ -342,7 +342,7 @@ export interface paths {
         put?: never;
         /**
          * Create sandbox group
-         * @description Create a sandbox group. The first group in a workspace becomes its default.
+         * @description Create a sandbox group. The first group created outside an environment becomes the workspace's default.
          */
         post: operations["create-sandbox-group"];
         delete?: never;
@@ -1149,11 +1149,16 @@ export interface components {
             serviceId: string;
             reason: components["schemas"]["buildSkippedServiceReason"];
         };
+        buildQueuedService: {
+            serviceId: string;
+        };
         buildWithDeploys: components["schemas"]["build"] & {
             /** @description The deploys that the build started, one for each service. */
             deploys: components["schemas"]["buildDeploy"][];
             /** @description Services in `deploy.serviceScope` that did not get a deploy, with the reason for each. The build still runs for the other services. For `autodeploy_only`, suspended services are not listed. */
             skippedServices: components["schemas"]["buildSkippedService"][];
+            /** @description Services in `deploy.serviceScope` whose deploy waits in the service's queue behind a deploy in progress, because the workspace's overlapping deploy policy is Wait. The queued deploy starts when the one in progress ends. */
+            queuedServices: components["schemas"]["buildQueuedService"][];
         };
         /** @enum {string} */
         TaskRunStatus: "pending" | "running" | "completed" | "succeeded" | "failed" | "canceled" | "paused" | "suspended" | "sleeping";
@@ -2356,6 +2361,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             409: components["responses"]["409Conflict"];
             429: components["responses"]["429RateLimit"];
@@ -2387,6 +2393,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
@@ -2415,6 +2422,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
@@ -2441,6 +2449,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
@@ -2473,6 +2482,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             409: components["responses"]["409Conflict"];
             429: components["responses"]["429RateLimit"];
@@ -2502,6 +2512,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
@@ -2534,7 +2545,21 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
+            /**
+             * @description The current state of the resource conflicts with this request.
+             *
+             *     - `default_sandbox_group_not_allowed_in_environment`: The resources include the workspace's default sandbox group, which can't be in an environment. Set another group as the default first.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];
@@ -2562,6 +2587,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
@@ -2663,7 +2689,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskRun"];
+                    "application/json": components["schemas"]["TaskRunDetails"];
                 };
             };
             400: components["responses"]["400BadRequest"];
@@ -3925,7 +3951,20 @@ export interface operations {
             401: components["responses"]["401Unauthorized"];
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
-            409: components["responses"]["409SandboxGroupSuspended"];
+            /**
+             * @description The current state of the resource conflicts with this request.
+             *
+             *     - `default_sandbox_group_not_allowed_in_environment`: The group is in an environment. The default group can't be in one.
+             *     - `sandbox_group_suspended`: The group is suspended.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];

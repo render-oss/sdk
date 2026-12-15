@@ -1,57 +1,62 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..types import UNSET, Unset
+if TYPE_CHECKING:
+    from ..models.env_group_meta import EnvGroupMeta
 
-T = TypeVar("T", bound="GetBandwidthSourcesResponse200DataItemValuesItem")
+
+T = TypeVar("T", bound="EnvGroupWithCursor")
 
 
 @_attrs_define
-class GetBandwidthSourcesResponse200DataItemValuesItem:
+class EnvGroupWithCursor:
     """
     Attributes:
-        timestamp (int | Unset):  Example: 1709856000.
-        value (float | Unset):  Example: 100.
+        env_group (EnvGroupMeta):
+        cursor (str):
     """
 
-    timestamp: int | Unset = UNSET
-    value: float | Unset = UNSET
+    env_group: EnvGroupMeta
+    cursor: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        timestamp = self.timestamp
+        env_group = self.env_group.to_dict()
 
-        value = self.value
+        cursor = self.cursor
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update({})
-        if timestamp is not UNSET:
-            field_dict["timestamp"] = timestamp
-        if value is not UNSET:
-            field_dict["value"] = value
+        field_dict.update(
+            {
+                "envGroup": env_group,
+                "cursor": cursor,
+            }
+        )
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.env_group_meta import EnvGroupMeta  # noqa: PLC0415
+
         d = dict(src_dict)
-        timestamp = d.pop("timestamp", UNSET)
+        env_group = EnvGroupMeta.from_dict(d.pop("envGroup"))
 
-        value = d.pop("value", UNSET)
+        cursor = d.pop("cursor")
 
-        get_bandwidth_sources_response_200_data_item_values_item = cls(
-            timestamp=timestamp,
-            value=value,
+        env_group_with_cursor = cls(
+            env_group=env_group,
+            cursor=cursor,
         )
 
-        get_bandwidth_sources_response_200_data_item_values_item.additional_properties = d
-        return get_bandwidth_sources_response_200_data_item_values_item
+        env_group_with_cursor.additional_properties = d
+        return env_group_with_cursor
 
     @property
     def additional_keys(self) -> list[str]:

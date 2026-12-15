@@ -68,11 +68,6 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
 
         return response_404
 
-    if response.status_code == 406:
-        response_406 = Error.from_dict(response.json())
-
-        return response_406
-
     if response.status_code == 410:
         response_410 = Error.from_dict(response.json())
 

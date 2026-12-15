@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.build_deploy import BuildDeploy
+    from ..models.build_queued_service import BuildQueuedService
     from ..models.build_run import BuildRun
     from ..models.build_skipped_service import BuildSkippedService
     from ..models.schemas_image import SchemasImage
@@ -31,6 +32,9 @@ class BuildWithDeploys:
         skipped_services (list[BuildSkippedService]): Services in `deploy.serviceScope` that did not get a deploy, with
             the reason for each. The build still runs for the other services. For `autodeploy_only`, suspended services are
             not listed.
+        queued_services (list[BuildQueuedService]): Services in `deploy.serviceScope` whose deploy waits in the
+            service's queue behind a deploy in progress, because the workspace's overlapping deploy policy is Wait. The
+            queued deploy starts when the one in progress ends.
         build_run (BuildRun | Unset): The Render build run that produced this build. Present when the build source is
             currently build-based. Mutually exclusive with `image`.
         image (SchemasImage | Unset): Present when the build source is currently image-based. Mutually exclusive with
@@ -44,6 +48,7 @@ class BuildWithDeploys:
     updated_at: datetime.datetime
     deploys: list[BuildDeploy]
     skipped_services: list[BuildSkippedService]
+    queued_services: list[BuildQueuedService]
     build_run: BuildRun | Unset = UNSET
     image: SchemasImage | Unset = UNSET
     assets_deleted_at: datetime.datetime | Unset = UNSET
@@ -68,6 +73,11 @@ class BuildWithDeploys:
             skipped_services_item = skipped_services_item_data.to_dict()
             skipped_services.append(skipped_services_item)
 
+        queued_services = []
+        for queued_services_item_data in self.queued_services:
+            queued_services_item = queued_services_item_data.to_dict()
+            queued_services.append(queued_services_item)
+
         build_run: dict[str, Any] | Unset = UNSET
         if not isinstance(self.build_run, Unset):
             build_run = self.build_run.to_dict()
@@ -90,6 +100,7 @@ class BuildWithDeploys:
                 "updatedAt": updated_at,
                 "deploys": deploys,
                 "skippedServices": skipped_services,
+                "queuedServices": queued_services,
             }
         )
         if build_run is not UNSET:
@@ -104,6 +115,7 @@ class BuildWithDeploys:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.build_deploy import BuildDeploy  # noqa: PLC0415
+        from ..models.build_queued_service import BuildQueuedService  # noqa: PLC0415
         from ..models.build_run import BuildRun  # noqa: PLC0415
         from ..models.build_skipped_service import BuildSkippedService  # noqa: PLC0415
         from ..models.schemas_image import SchemasImage  # noqa: PLC0415
@@ -130,6 +142,13 @@ class BuildWithDeploys:
             skipped_services_item = BuildSkippedService.from_dict(skipped_services_item_data)
 
             skipped_services.append(skipped_services_item)
+
+        queued_services = []
+        _queued_services = d.pop("queuedServices")
+        for queued_services_item_data in _queued_services:
+            queued_services_item = BuildQueuedService.from_dict(queued_services_item_data)
+
+            queued_services.append(queued_services_item)
 
         _build_run = d.pop("buildRun", UNSET)
         build_run: BuildRun | Unset
@@ -159,6 +178,7 @@ class BuildWithDeploys:
             updated_at=updated_at,
             deploys=deploys,
             skipped_services=skipped_services,
+            queued_services=queued_services,
             build_run=build_run,
             image=image,
             assets_deleted_at=assets_deleted_at,

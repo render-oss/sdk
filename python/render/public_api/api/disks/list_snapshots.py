@@ -27,15 +27,15 @@ def _get_kwargs(
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
 ) -> Error | list[DiskSnapshot] | None:
-    if response.status_code == 201:
-        response_201 = []
-        _response_201 = response.json()
-        for response_201_item_data in _response_201:
-            response_201_item = DiskSnapshot.from_dict(response_201_item_data)
+    if response.status_code == 200:
+        response_200 = []
+        _response_200 = response.json()
+        for response_200_item_data in _response_200:
+            response_200_item = DiskSnapshot.from_dict(response_200_item_data)
 
-            response_201.append(response_201_item)
+            response_200.append(response_200_item)
 
-        return response_201
+        return response_200
 
     if response.status_code == 400:
         response_400 = Error.from_dict(response.json())

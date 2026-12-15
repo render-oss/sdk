@@ -7,7 +7,7 @@ import httpx2
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
-from ...models.get_bandwidth_sources_response_200 import GetBandwidthSourcesResponse200
+from ...models.time_series import TimeSeries
 from ...types import UNSET, Response, Unset
 
 
@@ -56,9 +56,16 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Error | GetBandwidthSourcesResponse200 | None:
+) -> Error | list[TimeSeries] | None:
     if response.status_code == 200:
-        response_200 = GetBandwidthSourcesResponse200.from_dict(response.json())
+        response_200 = []
+        _response_200 = response.json()
+        for componentsschemastime_series_collection_item_data in _response_200:
+            componentsschemastime_series_collection_item = TimeSeries.from_dict(
+                componentsschemastime_series_collection_item_data
+            )
+
+            response_200.append(componentsschemastime_series_collection_item)
 
         return response_200
 
@@ -71,6 +78,11 @@ def _parse_response(
         response_404 = Error.from_dict(response.json())
 
         return response_404
+
+    if response.status_code == 429:
+        response_429 = Error.from_dict(response.json())
+
+        return response_429
 
     if response.status_code == 500:
         response_500 = Error.from_dict(response.json())
@@ -85,7 +97,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[Error | GetBandwidthSourcesResponse200]:
+) -> Response[Error | list[TimeSeries]]:
     try:
         parsed = _parse_response(client=client, response=response)
     except (KeyError, TypeError, ValueError):
@@ -113,7 +125,7 @@ def sync_detailed(
     project: str | Unset = UNSET,
     environment: str | Unset = UNSET,
     region: str | Unset = UNSET,
-) -> Response[Error | GetBandwidthSourcesResponse200]:
+) -> Response[Error | list[TimeSeries]]:
     """Get bandwidth usage breakdown by traffic source
 
      Get bandwidth usage for one or more resources broken down by traffic source (HTTP, WebSocket, NAT,
@@ -137,7 +149,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | GetBandwidthSourcesResponse200]
+        Response[Error | list[TimeSeries]]
     """
 
     kwargs = _get_kwargs(
@@ -167,7 +179,7 @@ def sync(
     project: str | Unset = UNSET,
     environment: str | Unset = UNSET,
     region: str | Unset = UNSET,
-) -> Error | GetBandwidthSourcesResponse200 | None:
+) -> Error | list[TimeSeries] | None:
     """Get bandwidth usage breakdown by traffic source
 
      Get bandwidth usage for one or more resources broken down by traffic source (HTTP, WebSocket, NAT,
@@ -191,7 +203,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | GetBandwidthSourcesResponse200
+        Error | list[TimeSeries]
     """
 
     return sync_detailed(
@@ -216,7 +228,7 @@ async def asyncio_detailed(
     project: str | Unset = UNSET,
     environment: str | Unset = UNSET,
     region: str | Unset = UNSET,
-) -> Response[Error | GetBandwidthSourcesResponse200]:
+) -> Response[Error | list[TimeSeries]]:
     """Get bandwidth usage breakdown by traffic source
 
      Get bandwidth usage for one or more resources broken down by traffic source (HTTP, WebSocket, NAT,
@@ -240,7 +252,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | GetBandwidthSourcesResponse200]
+        Response[Error | list[TimeSeries]]
     """
 
     kwargs = _get_kwargs(
@@ -268,7 +280,7 @@ async def asyncio(
     project: str | Unset = UNSET,
     environment: str | Unset = UNSET,
     region: str | Unset = UNSET,
-) -> Error | GetBandwidthSourcesResponse200 | None:
+) -> Error | list[TimeSeries] | None:
     """Get bandwidth usage breakdown by traffic source
 
      Get bandwidth usage for one or more resources broken down by traffic source (HTTP, WebSocket, NAT,
@@ -292,7 +304,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | GetBandwidthSourcesResponse200
+        Error | list[TimeSeries]
     """
 
     return (

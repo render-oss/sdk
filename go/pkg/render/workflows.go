@@ -2,6 +2,7 @@ package render
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/render-oss/sdk/go/pkg/render/internal/client"
@@ -53,13 +54,15 @@ func (w *WorkflowsService) RunTask(ctx context.Context, taskSlug TaskSlug, input
 		return nil, apiError("run task", resp.HTTPResponse, resp.Body)
 	}
 
-	if resp.JSON202 == nil {
-		return nil, fmt.Errorf("unexpected response format")
+	// The 202 body is a TaskRunDetails, a superset of TaskRun. Decoding it as
+	// TaskRun keeps RunTask's return type stable.
+	var taskRun TaskRun
+	if err := json.Unmarshal(resp.Body, &taskRun); err != nil {
+		return nil, fmt.Errorf("unexpected response format: %w", err)
 	}
 
-	taskRun := (*TaskRun)(resp.JSON202)
 	return &TaskRunWithGet{
-		TaskRun: taskRun,
+		TaskRun: &taskRun,
 		client:  w,
 	}, nil
 }

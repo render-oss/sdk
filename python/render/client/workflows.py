@@ -233,13 +233,13 @@ class WorkflowsService:
             ServerError: For 5xx server errors and network failures
             TimeoutError: If the request times out
         """
-        response = (
+        details = (
             await self._create_task_api_call(
                 task_slug, input_data, idempotency_key=idempotency_key
             )
         ).parsed
-
-        return AwaitableTaskRun(response, self)
+        # The 202 body is a TaskRunDetails, a superset of TaskRun.
+        return AwaitableTaskRun(TaskRun.from_dict(details.to_dict()), self)
 
     async def run_task(
         self,
@@ -283,7 +283,7 @@ class WorkflowsService:
         input_data: TaskData,
         *,
         idempotency_key: str | None = None,
-    ) -> Response[Error | TaskRun]:
+    ) -> Response[Error | TaskRunDetails]:
         """Internal method to make the create task API call."""
         run_task = run_task_body(task_slug, input_data, idempotency_key)
 

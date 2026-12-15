@@ -2,6 +2,7 @@
 from render.public_api.models.build_with_deploys import (
     Any as Any,
     BuildDeploy as BuildDeploy,
+    BuildQueuedService as BuildQueuedService,
     BuildRun as BuildRun,
     BuildSkippedService as BuildSkippedService,
     BuildWithDeploys as BuildWithDeploys,

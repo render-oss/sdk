@@ -1,61 +1,48 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-from ..types import UNSET, Unset
-
-if TYPE_CHECKING:
-    from ..models.header import Header
-
-
-T = TypeVar("T", bound="AddHeadersResponse201")
+T = TypeVar("T", bound="BuildQueuedService")
 
 
 @_attrs_define
-class AddHeadersResponse201:
+class BuildQueuedService:
     """
     Attributes:
-        headers (Header | Unset):
+        service_id (str):
     """
 
-    headers: Header | Unset = UNSET
+    service_id: str
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        headers: dict[str, Any] | Unset = UNSET
-        if not isinstance(self.headers, Unset):
-            headers = self.headers.to_dict()
+        service_id = self.service_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
-        field_dict.update({})
-        if headers is not UNSET:
-            field_dict["headers"] = headers
+        field_dict.update(
+            {
+                "serviceId": service_id,
+            }
+        )
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.header import Header  # noqa: PLC0415
-
         d = dict(src_dict)
-        _headers = d.pop("headers", UNSET)
-        headers: Header | Unset
-        if isinstance(_headers, Unset):
-            headers = UNSET
-        else:
-            headers = Header.from_dict(_headers)
+        service_id = d.pop("serviceId")
 
-        add_headers_response_201 = cls(
-            headers=headers,
+        build_queued_service = cls(
+            service_id=service_id,
         )
 
-        add_headers_response_201.additional_properties = d
-        return add_headers_response_201
+        build_queued_service.additional_properties = d
+        return build_queued_service
 
     @property
     def additional_keys(self) -> list[str]:

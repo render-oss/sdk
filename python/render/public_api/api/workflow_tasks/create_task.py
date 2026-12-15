@@ -7,7 +7,7 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.error import Error
 from ...models.run_task import RunTask
-from ...models.task_run import TaskRun
+from ...models.task_run_details import TaskRunDetails
 from ...types import Response
 
 
@@ -30,9 +30,11 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Error | TaskRun | None:
+def _parse_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Error | TaskRunDetails | None:
     if response.status_code == 202:
-        response_202 = TaskRun.from_dict(response.json())
+        response_202 = TaskRunDetails.from_dict(response.json())
 
         return response_202
 
@@ -77,7 +79,9 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Error | TaskRun]:
+def _build_response(
+    *, client: AuthenticatedClient | Client, response: httpx2.Response
+) -> Response[Error | TaskRunDetails]:
     try:
         parsed = _parse_response(client=client, response=response)
     except (KeyError, TypeError, ValueError):
@@ -99,7 +103,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RunTask,
-) -> Response[Error | TaskRun]:
+) -> Response[Error | TaskRunDetails]:
     """Run task
 
      Kicks off a run of the workflow task with the provided ID, passing the provided input data.
@@ -112,7 +116,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | TaskRun]
+        Response[Error | TaskRunDetails]
     """
 
     kwargs = _get_kwargs(
@@ -130,7 +134,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: RunTask,
-) -> Error | TaskRun | None:
+) -> Error | TaskRunDetails | None:
     """Run task
 
      Kicks off a run of the workflow task with the provided ID, passing the provided input data.
@@ -143,7 +147,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | TaskRun
+        Error | TaskRunDetails
     """
 
     return sync_detailed(
@@ -156,7 +160,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RunTask,
-) -> Response[Error | TaskRun]:
+) -> Response[Error | TaskRunDetails]:
     """Run task
 
      Kicks off a run of the workflow task with the provided ID, passing the provided input data.
@@ -169,7 +173,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | TaskRun]
+        Response[Error | TaskRunDetails]
     """
 
     kwargs = _get_kwargs(
@@ -185,7 +189,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: RunTask,
-) -> Error | TaskRun | None:
+) -> Error | TaskRunDetails | None:
     """Run task
 
      Kicks off a run of the workflow task with the provided ID, passing the provided input data.
@@ -198,7 +202,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | TaskRun
+        Error | TaskRunDetails
     """
 
     return (

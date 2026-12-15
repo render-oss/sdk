@@ -246,6 +246,9 @@ const (
 	ServiceEventTypeDiskDeleted                 ServiceEventType = "disk_deleted"
 	ServiceEventTypeDiskSnapshotRestored        ServiceEventType = "disk_snapshot_restored"
 	ServiceEventTypeDiskUpdated                 ServiceEventType = "disk_updated"
+	ServiceEventTypeEdgeCacheDisabled           ServiceEventType = "edge_cache_disabled"
+	ServiceEventTypeEdgeCacheEnabled            ServiceEventType = "edge_cache_enabled"
+	ServiceEventTypeEdgeCachePurged             ServiceEventType = "edge_cache_purged"
 	ServiceEventTypeImagePullFailed             ServiceEventType = "image_pull_failed"
 	ServiceEventTypeInitialDeployHookEnded      ServiceEventType = "initial_deploy_hook_ended"
 	ServiceEventTypeInitialDeployHookStarted    ServiceEventType = "initial_deploy_hook_started"
@@ -313,6 +316,12 @@ func (e ServiceEventType) Valid() bool {
 	case ServiceEventTypeDiskSnapshotRestored:
 		return true
 	case ServiceEventTypeDiskUpdated:
+		return true
+	case ServiceEventTypeEdgeCacheDisabled:
+		return true
+	case ServiceEventTypeEdgeCacheEnabled:
+		return true
+	case ServiceEventTypeEdgeCachePurged:
 		return true
 	case ServiceEventTypeImagePullFailed:
 		return true

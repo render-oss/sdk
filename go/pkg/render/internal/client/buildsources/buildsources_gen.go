@@ -329,6 +329,11 @@ type BuildFilter struct {
 // BuildId defines model for buildId.
 type BuildId = string
 
+// BuildQueuedService defines model for buildQueuedService.
+type BuildQueuedService struct {
+	ServiceId string `json:"serviceId"`
+}
+
 // BuildRun The Render build run that produced this build. Present when the build source is currently build-based. Mutually exclusive with `image`.
 type BuildRun struct {
 	BuildFinishedAt *time.Time       `json:"buildFinishedAt,omitempty"`
@@ -557,6 +562,9 @@ type BuildWithDeploys struct {
 
 	// Image Present when the build source is currently image-based. Mutually exclusive with `buildRun`.
 	Image *Image `json:"image,omitempty"`
+
+	// QueuedServices Services in `deploy.serviceScope` whose deploy waits in the service's queue behind a deploy in progress, because the workspace's overlapping deploy policy is Wait. The queued deploy starts when the one in progress ends.
+	QueuedServices []BuildQueuedService `json:"queuedServices"`
 
 	// SkippedServices Services in `deploy.serviceScope` that did not get a deploy, with the reason for each. The build still runs for the other services. For `autodeploy_only`, suspended services are not listed.
 	SkippedServices []BuildSkippedService `json:"skippedServices"`

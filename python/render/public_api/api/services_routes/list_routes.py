@@ -74,6 +74,11 @@ def _parse_response(
 
         return response_200
 
+    if response.status_code == 400:
+        response_400 = Error.from_dict(response.json())
+
+        return response_400
+
     if response.status_code == 401:
         response_401 = Error.from_dict(response.json())
 
@@ -88,11 +93,6 @@ def _parse_response(
         response_404 = Error.from_dict(response.json())
 
         return response_404
-
-    if response.status_code == 406:
-        response_406 = Error.from_dict(response.json())
-
-        return response_406
 
     if response.status_code == 410:
         response_410 = Error.from_dict(response.json())

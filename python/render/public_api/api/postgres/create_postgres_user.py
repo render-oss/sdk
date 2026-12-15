@@ -34,9 +34,9 @@ def _get_kwargs(
 
 
 def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Any | Error | None:
-    if response.status_code == 202:
-        response_202 = cast(Any, None)
-        return response_202
+    if response.status_code == 201:
+        response_201 = cast(Any, None)
+        return response_201
 
     if response.status_code == 400:
         response_400 = Error.from_dict(response.json())

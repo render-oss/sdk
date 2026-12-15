@@ -10,6 +10,7 @@ class PostgresVersion(StrEnum):
     VALUE_5 = "16"
     VALUE_6 = "17"
     VALUE_7 = "18"
+    VALUE_8 = "19"
 
     def __str__(self) -> str:
         return str(self.value)

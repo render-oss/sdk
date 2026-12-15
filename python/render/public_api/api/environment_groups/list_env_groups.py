@@ -6,7 +6,7 @@ import httpx2
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
-from ...models.env_group_meta import EnvGroupMeta
+from ...models.env_group_with_cursor import EnvGroupWithCursor
 from ...models.error import Error
 from ...types import UNSET, Response, Unset
 
@@ -80,12 +80,12 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Error | list[EnvGroupMeta] | None:
+) -> Error | list[EnvGroupWithCursor] | None:
     if response.status_code == 200:
         response_200 = []
         _response_200 = response.json()
         for response_200_item_data in _response_200:
-            response_200_item = EnvGroupMeta.from_dict(response_200_item_data)
+            response_200_item = EnvGroupWithCursor.from_dict(response_200_item_data)
 
             response_200.append(response_200_item)
 
@@ -100,6 +100,11 @@ def _parse_response(
         response_401 = Error.from_dict(response.json())
 
         return response_401
+
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
 
     if response.status_code == 404:
         response_404 = Error.from_dict(response.json())
@@ -129,7 +134,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[Error | list[EnvGroupMeta]]:
+) -> Response[Error | list[EnvGroupWithCursor]]:
     try:
         parsed = _parse_response(client=client, response=response)
     except (KeyError, TypeError, ValueError):
@@ -159,7 +164,7 @@ def sync_detailed(
     environment_id: list[str] | Unset = UNSET,
     cursor: str | Unset = UNSET,
     limit: int | Unset = 20,
-) -> Response[Error | list[EnvGroupMeta]]:
+) -> Response[Error | list[EnvGroupWithCursor]]:
     """List environment groups
 
      List environment groups matching the provided filters. If no filters are provided, all environment
@@ -181,7 +186,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | list[EnvGroupMeta]]
+        Response[Error | list[EnvGroupWithCursor]]
     """
 
     kwargs = _get_kwargs(
@@ -215,7 +220,7 @@ def sync(
     environment_id: list[str] | Unset = UNSET,
     cursor: str | Unset = UNSET,
     limit: int | Unset = 20,
-) -> Error | list[EnvGroupMeta] | None:
+) -> Error | list[EnvGroupWithCursor] | None:
     """List environment groups
 
      List environment groups matching the provided filters. If no filters are provided, all environment
@@ -237,7 +242,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | list[EnvGroupMeta]
+        Error | list[EnvGroupWithCursor]
     """
 
     return sync_detailed(
@@ -266,7 +271,7 @@ async def asyncio_detailed(
     environment_id: list[str] | Unset = UNSET,
     cursor: str | Unset = UNSET,
     limit: int | Unset = 20,
-) -> Response[Error | list[EnvGroupMeta]]:
+) -> Response[Error | list[EnvGroupWithCursor]]:
     """List environment groups
 
      List environment groups matching the provided filters. If no filters are provided, all environment
@@ -288,7 +293,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Error | list[EnvGroupMeta]]
+        Response[Error | list[EnvGroupWithCursor]]
     """
 
     kwargs = _get_kwargs(
@@ -320,7 +325,7 @@ async def asyncio(
     environment_id: list[str] | Unset = UNSET,
     cursor: str | Unset = UNSET,
     limit: int | Unset = 20,
-) -> Error | list[EnvGroupMeta] | None:
+) -> Error | list[EnvGroupWithCursor] | None:
     """List environment groups
 
      List environment groups matching the provided filters. If no filters are provided, all environment
@@ -342,7 +347,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Error | list[EnvGroupMeta]
+        Error | list[EnvGroupWithCursor]
     """
 
     return (

@@ -13,7 +13,6 @@ _real = importlib.import_module("render.public_api.models")
 
 __doc__ = _real.__doc__
 __all__ = [
-    "AddHeadersResponse201",
     "AddOrUpdateBuildSourceSecretFileBody",
     "AddOrUpdateSecretFileBody",
     "ArtifactFetchFailed",
@@ -56,6 +55,7 @@ __all__ = [
     "BuildEnded",
     "BuildFilter",
     "BuildPlan",
+    "BuildQueuedService",
     "BuildRun",
     "BuildRunRuntime",
     "BuildRunStatus",
@@ -145,6 +145,7 @@ __all__ = [
     "EnvGroupMeta",
     "EnvGroupPATCHInput",
     "EnvGroupPOSTInput",
+    "EnvGroupWithCursor",
     "Environment",
     "EnvironmentPATCHInput",
     "EnvironmentPOSTInput",
@@ -189,11 +190,6 @@ __all__ = [
     "FlowRunStepType",
     "FlowRunWithCursor",
     "FlowWithCursor",
-    "GetBandwidthSourcesResponse200",
-    "GetBandwidthSourcesResponse200DataItem",
-    "GetBandwidthSourcesResponse200DataItemLabels",
-    "GetBandwidthSourcesResponse200DataItemLabelsTrafficSource",
-    "GetBandwidthSourcesResponse200DataItemValuesItem",
     "GetCpuAggregationMethod",
     "GetHttpRequestsAggregateBy",
     "GetObjectOutput",
@@ -285,7 +281,6 @@ __all__ = [
     "OwnerType",
     "OwnerWithCursor",
     "PaidPlan",
-    "PatchRouteResponse200",
     "PersistenceMode",
     "PipelineMinutesExhausted",
     "Plan",

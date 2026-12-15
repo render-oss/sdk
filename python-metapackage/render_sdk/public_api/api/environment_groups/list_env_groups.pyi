@@ -3,7 +3,7 @@ from render.public_api.api.environment_groups.list_env_groups import (
     Any as Any,
     AuthenticatedClient as AuthenticatedClient,
     Client as Client,
-    EnvGroupMeta as EnvGroupMeta,
+    EnvGroupWithCursor as EnvGroupWithCursor,
     Error as Error,
     HTTPStatus as HTTPStatus,
     Response as Response,

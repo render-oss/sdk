@@ -1,11 +1,12 @@
 from http import HTTPStatus
-from typing import Any, cast
+from typing import Any
 from urllib.parse import quote
 
 import httpx2
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
+from ...models.env_group import EnvGroup
 from ...models.error import Error
 from ...types import Response
 
@@ -25,10 +26,11 @@ def _get_kwargs(
     return _kwargs
 
 
-def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Any | Error | None:
-    if response.status_code == 204:
-        response_204 = cast(Any, None)
-        return response_204
+def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> EnvGroup | Error | None:
+    if response.status_code == 200:
+        response_200 = EnvGroup.from_dict(response.json())
+
+        return response_200
 
     if response.status_code == 400:
         response_400 = Error.from_dict(response.json())
@@ -39,6 +41,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
         response_401 = Error.from_dict(response.json())
 
         return response_401
+
+    if response.status_code == 403:
+        response_403 = Error.from_dict(response.json())
+
+        return response_403
 
     if response.status_code == 404:
         response_404 = Error.from_dict(response.json())
@@ -66,7 +73,7 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx2.Re
         return None
 
 
-def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[Any | Error]:
+def _build_response(*, client: AuthenticatedClient | Client, response: httpx2.Response) -> Response[EnvGroup | Error]:
     try:
         parsed = _parse_response(client=client, response=response)
     except (KeyError, TypeError, ValueError):
@@ -89,7 +96,7 @@ def sync_detailed(
     service_id: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Any | Error]:
+) -> Response[EnvGroup | Error]:
     """Unlink service
 
      Unlink a particular service from a particular environment group.
@@ -105,7 +112,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[EnvGroup | Error]
     """
 
     kwargs = _get_kwargs(
@@ -125,7 +132,7 @@ def sync(
     service_id: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Any | Error | None:
+) -> EnvGroup | Error | None:
     """Unlink service
 
      Unlink a particular service from a particular environment group.
@@ -141,7 +148,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        EnvGroup | Error
     """
 
     return sync_detailed(
@@ -156,7 +163,7 @@ async def asyncio_detailed(
     service_id: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Response[Any | Error]:
+) -> Response[EnvGroup | Error]:
     """Unlink service
 
      Unlink a particular service from a particular environment group.
@@ -172,7 +179,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Any | Error]
+        Response[EnvGroup | Error]
     """
 
     kwargs = _get_kwargs(
@@ -190,7 +197,7 @@ async def asyncio(
     service_id: str,
     *,
     client: AuthenticatedClient | Client,
-) -> Any | Error | None:
+) -> EnvGroup | Error | None:
     """Unlink service
 
      Unlink a particular service from a particular environment group.
@@ -206,7 +213,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Any | Error
+        EnvGroup | Error
     """
 
     return (

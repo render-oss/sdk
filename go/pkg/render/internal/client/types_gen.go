@@ -69,9 +69,13 @@ const (
 	ChangeWorkspacePrivacyEvent        AuditLogEvent = "ChangeWorkspacePrivacyEvent"
 	CreateBuildSourceEvent             AuditLogEvent = "CreateBuildSourceEvent"
 	CreateCronJobEvent                 AuditLogEvent = "CreateCronJobEvent"
+	CreateCustomDomainEvent            AuditLogEvent = "CreateCustomDomainEvent"
+	CreateDedicatedStaticIPEvent       AuditLogEvent = "CreateDedicatedStaticIPEvent"
 	CreateEnvVarsEvent                 AuditLogEvent = "CreateEnvVarsEvent"
 	CreateEnvironmentEvent             AuditLogEvent = "CreateEnvironmentEvent"
+	CreateEphemeralShellEvent          AuditLogEvent = "CreateEphemeralShellEvent"
 	CreateOrgDomainEvent               AuditLogEvent = "CreateOrgDomainEvent"
+	CreateOrganizationEvent            AuditLogEvent = "CreateOrganizationEvent"
 	CreateOtelIntegrationEvent         AuditLogEvent = "CreateOtelIntegrationEvent"
 	CreatePostgresEvent                AuditLogEvent = "CreatePostgresEvent"
 	CreatePrivateLinkEvent             AuditLogEvent = "CreatePrivateLinkEvent"
@@ -79,6 +83,7 @@ const (
 	CreateRedisEvent                   AuditLogEvent = "CreateRedisEvent"
 	CreateSSOConnectionEvent           AuditLogEvent = "CreateSSOConnectionEvent"
 	CreateSandboxCredentialEvent       AuditLogEvent = "CreateSandboxCredentialEvent"
+	CreateSandboxEvent                 AuditLogEvent = "CreateSandboxEvent"
 	CreateSavedSearchEvent             AuditLogEvent = "CreateSavedSearchEvent"
 	CreateServerDiskEvent              AuditLogEvent = "CreateServerDiskEvent"
 	CreateServerEvent                  AuditLogEvent = "CreateServerEvent"
@@ -86,10 +91,13 @@ const (
 	CreateWorkspaceEvent               AuditLogEvent = "CreateWorkspaceEvent"
 	DeleteBuildSourceEvent             AuditLogEvent = "DeleteBuildSourceEvent"
 	DeleteCronJobEvent                 AuditLogEvent = "DeleteCronJobEvent"
+	DeleteCustomDomainEvent            AuditLogEvent = "DeleteCustomDomainEvent"
+	DeleteDedicatedStaticIPEvent       AuditLogEvent = "DeleteDedicatedStaticIPEvent"
 	DeleteEnvGroupEvent                AuditLogEvent = "DeleteEnvGroupEvent"
 	DeleteEnvVarsEvent                 AuditLogEvent = "DeleteEnvVarsEvent"
 	DeleteEnvironmentEvent             AuditLogEvent = "DeleteEnvironmentEvent"
 	DeleteOrgDomainEvent               AuditLogEvent = "DeleteOrgDomainEvent"
+	DeleteOrganizationEvent            AuditLogEvent = "DeleteOrganizationEvent"
 	DeleteOtelIntegrationEvent         AuditLogEvent = "DeleteOtelIntegrationEvent"
 	DeletePostgresEvent                AuditLogEvent = "DeletePostgresEvent"
 	DeletePrivateLinkEvent             AuditLogEvent = "DeletePrivateLinkEvent"
@@ -116,7 +124,9 @@ const (
 	MaintenanceModeEnabledEvent        AuditLogEvent = "MaintenanceModeEnabledEvent"
 	MaintenanceModeURIUpdatedEvent     AuditLogEvent = "MaintenanceModeURIUpdatedEvent"
 	MoveEnvironmentResourceEvent       AuditLogEvent = "MoveEnvironmentResourceEvent"
+	ProvisionOrganizationAPIToken      AuditLogEvent = "ProvisionOrganizationAPIToken"
 	ProvisionOrganizationSCIMToken     AuditLogEvent = "ProvisionOrganizationSCIMToken"
+	ReleaseClaimedCustomDomainsEvent   AuditLogEvent = "ReleaseClaimedCustomDomainsEvent"
 	RemoveOrgMemberEvent               AuditLogEvent = "RemoveOrgMemberEvent"
 	RemoveUserFromTeamEvent            AuditLogEvent = "RemoveUserFromTeamEvent"
 	RestoreDiskSnapshotEvent           AuditLogEvent = "RestoreDiskSnapshotEvent"
@@ -124,14 +134,19 @@ const (
 	ResumePostgresEvent                AuditLogEvent = "ResumePostgresEvent"
 	ResumeServiceEvent                 AuditLogEvent = "ResumeServiceEvent"
 	RevokeOAuthAccessEvent             AuditLogEvent = "RevokeOAuthAccessEvent"
+	RevokeOrganizationAPIToken         AuditLogEvent = "RevokeOrganizationAPIToken"
 	RevokeOrganizationSCIMToken        AuditLogEvent = "RevokeOrganizationSCIMToken"
 	SignNDAEvent                       AuditLogEvent = "SignNDAEvent"
 	StartShellEvent                    AuditLogEvent = "StartShellEvent"
 	SuspendPostgresEvent               AuditLogEvent = "SuspendPostgresEvent"
 	SuspendServiceEvent                AuditLogEvent = "SuspendServiceEvent"
 	UnlinkBuildSourceEnvGroupEvent     AuditLogEvent = "UnlinkBuildSourceEnvGroupEvent"
+	UpdateAutoDeployEvent              AuditLogEvent = "UpdateAutoDeployEvent"
+	UpdateAutoDeployTriggerEvent       AuditLogEvent = "UpdateAutoDeployTriggerEvent"
 	UpdateBuildSourceEvent             AuditLogEvent = "UpdateBuildSourceEvent"
+	UpdateDedicatedStaticIPEvent       AuditLogEvent = "UpdateDedicatedStaticIPEvent"
 	UpdateEnvVarsEvent                 AuditLogEvent = "UpdateEnvVarsEvent"
+	UpdateEnvironmentIsolatedEvent     AuditLogEvent = "UpdateEnvironmentIsolatedEvent"
 	UpdateIPAllowListEvent             AuditLogEvent = "UpdateIPAllowListEvent"
 	UpdateOrgPaymentMethodEvent        AuditLogEvent = "UpdateOrgPaymentMethodEvent"
 	UpdateOtelIntegrationEvent         AuditLogEvent = "UpdateOtelIntegrationEvent"
@@ -181,11 +196,19 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case CreateCronJobEvent:
 		return true
+	case CreateCustomDomainEvent:
+		return true
+	case CreateDedicatedStaticIPEvent:
+		return true
 	case CreateEnvVarsEvent:
 		return true
 	case CreateEnvironmentEvent:
 		return true
+	case CreateEphemeralShellEvent:
+		return true
 	case CreateOrgDomainEvent:
+		return true
+	case CreateOrganizationEvent:
 		return true
 	case CreateOtelIntegrationEvent:
 		return true
@@ -201,6 +224,8 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case CreateSandboxCredentialEvent:
 		return true
+	case CreateSandboxEvent:
+		return true
 	case CreateSavedSearchEvent:
 		return true
 	case CreateServerDiskEvent:
@@ -215,6 +240,10 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case DeleteCronJobEvent:
 		return true
+	case DeleteCustomDomainEvent:
+		return true
+	case DeleteDedicatedStaticIPEvent:
+		return true
 	case DeleteEnvGroupEvent:
 		return true
 	case DeleteEnvVarsEvent:
@@ -222,6 +251,8 @@ func (e AuditLogEvent) Valid() bool {
 	case DeleteEnvironmentEvent:
 		return true
 	case DeleteOrgDomainEvent:
+		return true
+	case DeleteOrganizationEvent:
 		return true
 	case DeleteOtelIntegrationEvent:
 		return true
@@ -275,7 +306,11 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case MoveEnvironmentResourceEvent:
 		return true
+	case ProvisionOrganizationAPIToken:
+		return true
 	case ProvisionOrganizationSCIMToken:
+		return true
+	case ReleaseClaimedCustomDomainsEvent:
 		return true
 	case RemoveOrgMemberEvent:
 		return true
@@ -291,6 +326,8 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case RevokeOAuthAccessEvent:
 		return true
+	case RevokeOrganizationAPIToken:
+		return true
 	case RevokeOrganizationSCIMToken:
 		return true
 	case SignNDAEvent:
@@ -303,9 +340,17 @@ func (e AuditLogEvent) Valid() bool {
 		return true
 	case UnlinkBuildSourceEnvGroupEvent:
 		return true
+	case UpdateAutoDeployEvent:
+		return true
+	case UpdateAutoDeployTriggerEvent:
+		return true
 	case UpdateBuildSourceEvent:
 		return true
+	case UpdateDedicatedStaticIPEvent:
+		return true
 	case UpdateEnvVarsEvent:
+		return true
+	case UpdateEnvironmentIsolatedEvent:
 		return true
 	case UpdateIPAllowListEvent:
 		return true
@@ -1069,6 +1114,7 @@ const (
 	N16 PostgresVersion = "16"
 	N17 PostgresVersion = "17"
 	N18 PostgresVersion = "18"
+	N19 PostgresVersion = "19"
 )
 
 // Valid indicates whether the value is a known member of the PostgresVersion enum.
@@ -1089,6 +1135,8 @@ func (e PostgresVersion) Valid() bool {
 	case N17:
 		return true
 	case N18:
+		return true
+	case N19:
 		return true
 	default:
 		return false
@@ -1554,33 +1602,6 @@ func (e ListLogsValuesParamsLabel) Valid() bool {
 	case StatusCode:
 		return true
 	case Type:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource.
-const (
-	Http        GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource = "http"
-	Nat         GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource = "nat"
-	Privatelink GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource = "privatelink"
-	Total       GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource = "total"
-	Websocket   GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource = "websocket"
-)
-
-// Valid indicates whether the value is a known member of the GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource enum.
-func (e GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource) Valid() bool {
-	switch e {
-	case Http:
-		return true
-	case Nat:
-		return true
-	case Privatelink:
-		return true
-	case Total:
-		return true
-	case Websocket:
 		return true
 	default:
 		return false
@@ -2238,6 +2259,12 @@ type EnvGroupPOSTInput struct {
 	OwnerId       string                          `json:"ownerId"`
 	SecretFiles   *[]externalRef5.SecretFileInput `json:"secretFiles,omitempty"`
 	ServiceIds    *[]string                       `json:"serviceIds,omitempty"`
+}
+
+// EnvGroupWithCursor defines model for envGroupWithCursor.
+type EnvGroupWithCursor struct {
+	Cursor   Cursor       `json:"cursor"`
+	EnvGroup EnvGroupMeta `json:"envGroup"`
 }
 
 // EnvSpecificDetails defines model for envSpecificDetails.
@@ -3401,6 +3428,14 @@ type ServiceEventWithCursor struct {
 type ServiceInstance struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Id        string    `json:"id"`
+
+	// Ready Whether the instance is passing its readiness checks.
+	Ready *bool `json:"ready,omitempty"`
+
+	// Status The instance's state. One of `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED` or `UNKNOWN`.
+	//
+	// Example: RUNNING
+	Status *string `json:"status,omitempty"`
 }
 
 // ServiceList defines model for serviceList.
@@ -4596,9 +4631,6 @@ type GetBandwidthSourcesParams struct {
 	Region *externalRef13.RegionQueryParam `form:"region,omitempty" json:"region,omitempty"`
 }
 
-// GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource defines parameters for GetBandwidthSources.
-type GetBandwidthSources200JSONResponseBodyDataLabelsTrafficSource string
-
 // GetCpuParams defines parameters for GetCpu.
 type GetCpuParams struct {
 	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
@@ -4815,15 +4847,6 @@ type ListHttpFilterValuesParams struct {
 
 // ListPathFilterValuesParams defines parameters for ListPathFilterValues.
 type ListPathFilterValuesParams struct {
-	// StartTime Epoch/Unix timestamp of start of time range to return. Defaults to `now() - 1 hour`.
-	StartTime *StartTimeParam `form:"startTime,omitempty" json:"startTime,omitempty"`
-
-	// EndTime Epoch/Unix timestamp of end of time range to return. Defaults to `now()`.
-	EndTime *EndTimeParam `form:"endTime,omitempty" json:"endTime,omitempty"`
-
-	// ResolutionSeconds The resolution of the returned data
-	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
-
 	// Resource Service ID to query. When multiple service ids are provided, they are ORed together
 	Resource *externalRef13.ServiceResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
 
