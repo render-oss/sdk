@@ -104,8 +104,5 @@ def __dir__() -> list[str]:
 # Direct client access available via:
 #   render.client  # Access from existing Render instance
 #   from render.client import Client  # Or import directly
-#
-# Raw API access available via:
-#   from render.public_api import AuthenticatedClient
 
 _startup.mark_import_finished()
