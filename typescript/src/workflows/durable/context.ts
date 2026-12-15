@@ -31,6 +31,8 @@ type StepType = "inline" | "invoked" | "sleep" | "signal";
 const STEP_TYPES = new Set<string>(["inline", "invoked", "sleep", "signal"]);
 const DEFAULT_BACKOFF_SCALING = 1.5;
 const DESCRIPTION_LIMIT = 500;
+// Stands in for a recorded step's input in error messages when renderd sent none.
+const MISSING_INPUT = "<missing recorded input>";
 // The channel names renderd and the REST signal call accept.
 const SIGNAL_CHANNEL_RE = /^[A-Za-z0-9 ._-]{1,128}$/;
 const JSON_SERIALIZER = 1;
@@ -585,12 +587,19 @@ export class DurableFlowContext implements FlowContext {
     // A signal step's name is its channel.
     const recordedName =
       (recorded.type === "signal" ? recorded.signal_channel : recorded.task_name) ?? "";
-    const recordedJson = recorded.input ? canonicalJson(decodeArgs(recorded.input)) : actualJson;
-    const expected = describeCall(recorded.type, recordedName, recordedJson);
+    // A signal step takes no input, so renderd records none.
+    const recordedJson = recorded.input
+      ? canonicalJson(decodeArgs(recorded.input))
+      : recorded.type === "signal"
+        ? "[]"
+        : undefined;
+    // Describe a missing input as missing, not as the new call's input.
+    const missing = recorded.type === "sleep" ? MISSING_INPUT : `[${MISSING_INPUT}]`;
+    const expected = describeCall(recorded.type, recordedName, recordedJson ?? missing);
     if (recorded.type !== type) {
       throw diverged("type", expected, actual);
     }
-    if (inputHash(recordedName, recordedJson) !== inputHash(name, actualJson)) {
+    if (inputHash(recordedName, recordedJson ?? actualJson) !== inputHash(name, actualJson)) {
       throw diverged("input_hash", expected, actual);
     }
   }

@@ -1296,6 +1296,25 @@ describe("workflow", () => {
       expect(server.lastCallback().error?.determinism?.kind).toBe("type");
     });
 
+    it.each([
+      {
+        type: "invoked",
+        task_name: "lookup",
+        expected: "invoked lookup(<missing recorded input>)",
+      },
+      { type: "sleep", task_name: "", expected: "sleep(<missing recorded input>ms)" },
+    ] as const)("describes a recorded $type step with no input as missing", async (row) => {
+      flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
+      await serve("wf");
+      recorded({ type: row.type, task_name: row.task_name, input: undefined });
+      await server.execute();
+      expect(server.lastCallback().error?.determinism).toMatchObject({
+        kind: "type",
+        expected: row.expected,
+        actual: 'inline lookup("a")',
+      });
+    });
+
     it("fails the run on an unknown step type", async () => {
       flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
       await serve("wf");
