@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.16.0] - 2026-12-15
+
+### Added
+
+- (Workflows) `await ctx.wait_for_signal(channel_name)` waits for a signal sent to the workflow run and returns its payload, or `None` for a signal with no payload. Send one with `render workflows signals send <flowRunId> <channelName>` or `POST /flow-runs/{flowRunId}/signals/{channelName}`. Each wait on a channel gets the first signal sent on it, even one sent before the wait. A channel name that isn't 1 to 128 letters, digits, spaces, `.`, `_` or `-` raises `ValueError`.
+- (REST API) `ServerError` has `status_code`, as `ClientError` has.
+- (REST API) `trigger_build_source_build` accepts `commit_id` to build a specific commit.
+- (REST API) `BuildWithDeploys` has `queued_services`. `ServiceInstance` has `status` and `ready`.
+
+### Changed
+
+- **Breaking:** (REST API) The generated client follows the REST API's breaking changes. `list_env_groups` returns `EnvGroupWithCursor` items, `get_bandwidth_sources` returns a list of `TimeSeries`, and the `GetBandwidthSourcesResponse200*`, `AddHeadersResponse201` and `PatchRouteResponse200` models are removed. Several calls return a different success status.
+- (REST API) An API error whose body isn't JSON, such as a 429 or 503 from an edge proxy, raises `RateLimitError`, `ClientError` or `ServerError` with `status_code`, `request_id` and `retry_after`, as a JSON error does, and its text is the message. Before, it raised a plain `RenderError`.
+
+### Fixed
+
+- (REST API) `FlowRunStepType` accepts `signal`, `ServiceEventType` accepts `edge_cache_disabled`, `edge_cache_enabled` and `edge_cache_purged`, `PostgresVersion` accepts `19`, and `ErrorCode` accepts `default_sandbox_group_not_allowed_in_environment`. Responses with these values parse instead of raising `ValueError`.
+
 ## [1.15.0] - 2026-12-14
 
 ### Added

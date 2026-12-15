@@ -4,6 +4,21 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.17.0] - 2026-12-15
+
+### Added
+
+- (Workflows) `ctx.waitForSignal(channelName)` waits for a signal sent to the workflow run and returns its payload, or `undefined` for a signal with no payload. Send one with `render workflows signals send <flowRunId> <channelName>` or `POST /flow-runs/{flowRunId}/signals/{channelName}`. Each wait on a channel gets the first signal sent on it, even one sent before the wait. To give up after a while, race it with `ctx.sleep`. A channel name that isn't 1 to 128 letters, digits, spaces, `.`, `_` or `-` throws `RenderError`.
+- (REST API) Generated types include `commitId` when triggering a build-source build, `queuedServices` on builds, and the new 403 and 409 responses.
+
+### Changed
+
+- (REST API) Generated types follow the REST API's breaking changes, such as the `listEnvGroups` items, the `getBandwidthSources` response, and the changed success statuses.
+
+### Fixed
+
+- (Workflows) A `DeterminismError` for a recorded step with no input shows `<missing recorded input>` as the expected call. Before, it showed the new call's input.
+
 ## [1.16.0] - 2026-12-14
 
 ### Added
