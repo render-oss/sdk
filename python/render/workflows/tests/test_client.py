@@ -7,7 +7,12 @@ import pytest
 
 from render import _startup
 from render.client.errors import RenderError, ResponseParseError
-from render.workflows._models.step import SleepRequest, StepKey, StepStartRequest
+from render.workflows._models.step import (
+    SignalRequest,
+    SleepRequest,
+    StepKey,
+    StepStartRequest,
+)
 from render.workflows._models.step import StepError as WireStepError
 from render.workflows._models.subtask import RunSubtaskRequest, RunSubtaskResponse
 from render.workflows._models.wait import FinishedStep, WaitResult
@@ -123,6 +128,25 @@ def test_step_sleep_posts_the_sleep_and_ignores_the_answer(mocker, tmp_path, bod
     assert request.call_args.kwargs["body"] == {
         "step_key": {"seq": 3, "sub_key": ""},
         "duration_ms": 5000,
+    }
+
+
+def test_step_signal_posts_the_channel_and_ignores_the_answer(mocker, tmp_path):
+    request = mocker.patch(
+        "render.workflows.client.request_json_sync", return_value=None
+    )
+    client = UDSClient(str(tmp_path / "test.sock"))
+
+    assert (
+        client.step_signal(
+            SignalRequest(step_key=StepKey(seq=3), signal_channel="approval")
+        )
+        is None
+    )
+    assert request.call_args.kwargs["path"] == "/step-signal"
+    assert request.call_args.kwargs["body"] == {
+        "step_key": {"seq": 3, "sub_key": ""},
+        "signal_channel": "approval",
     }
 
 

@@ -26,11 +26,13 @@ import type { FlowScheduler, Planned } from "./scheduler.js";
 import type { StepStarter } from "./start.js";
 import { AwaitablePromise, type RecordInline, type Resolved, settlementOf } from "./wait.js";
 
-type StepType = "inline" | "invoked" | "sleep";
+type StepType = "inline" | "invoked" | "sleep" | "signal";
 
-const STEP_TYPES = new Set<string>(["inline", "invoked", "sleep"]);
+const STEP_TYPES = new Set<string>(["inline", "invoked", "sleep", "signal"]);
 const DEFAULT_BACKOFF_SCALING = 1.5;
 const DESCRIPTION_LIMIT = 500;
+// The channel names renderd and the REST signal call accept.
+const SIGNAL_CHANNEL_RE = /^[A-Za-z0-9 ._-]{1,128}$/;
 const JSON_SERIALIZER = 1;
 
 /** A recorded outcome: an output, or an error to rethrow. */
@@ -195,6 +197,20 @@ export class DurableFlowContext implements FlowContext {
     return this.addWaitableStep(ref, () => this.planSleep(ref, durationMs));
   }
 
+  waitForSignal(channelName: string): Promise<any> {
+    const halted = this.guardStep();
+    if (halted) {
+      return halted;
+    }
+    if (typeof channelName !== "string" || !SIGNAL_CHANNEL_RE.test(channelName)) {
+      throw new RenderError(
+        "ctx.waitForSignal needs a channelName of 1 to 128 letters, digits, spaces, '.', '_' or '-'",
+      );
+    }
+    const ref = this.takeSeq();
+    return this.addWaitableStep(ref, () => this.planSignal(ref, channelName));
+  }
+
   step(
     name: string,
     fn: (...args: any[]) => unknown,
@@ -295,6 +311,18 @@ export class DurableFlowContext implements FlowContext {
       return replayed(recorded);
     }
     return { start: this.starter.sleep(ref, durationMs) };
+  }
+
+  private planSignal(ref: StepKey, channelName: string): Planned {
+    const recorded = this.match(ref, "signal", channelName, []);
+    if (!recorded) {
+      return { start: this.starter.signal(ref, channelName) };
+    }
+    if (recorded.completed_at) {
+      return replayed(recorded);
+    }
+    // Like an invoked step: a recorded open signal is already registered, so only wait on it.
+    return { target: ref };
   }
 
   private planInline(
@@ -554,7 +582,9 @@ export class DurableFlowContext implements FlowContext {
     }
 
     // A missing recorded input can't be compared, so only the name is checked.
-    const recordedName = recorded.task_name ?? "";
+    // A signal step's name is its channel.
+    const recordedName =
+      (recorded.type === "signal" ? recorded.signal_channel : recorded.task_name) ?? "";
     const recordedJson = recorded.input ? canonicalJson(decodeArgs(recorded.input)) : actualJson;
     const expected = describeCall(recorded.type, recordedName, recordedJson);
     if (recorded.type !== type) {

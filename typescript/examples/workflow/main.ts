@@ -86,3 +86,38 @@ flow({ name: "sumSquares" }, async (ctx, a: number, b: number) => {
   const bb = await ctx.step("square", square, [b]);
   return aa + bb;
 });
+
+interface ReviewDecision {
+  approved: boolean;
+}
+
+function requestReview(postId: string) {
+  console.log(`Requesting a review of ${postId}`);
+}
+
+function setPostState(postId: string, state: string) {
+  console.log(`Setting ${postId} to ${state}`);
+  return `${postId}:${state}`;
+}
+
+flow({ name: "publishAfterReview" }, async (ctx, postId: string) => {
+  await ctx.step("requestReview", requestReview, [postId]);
+
+  // The flow can stop here and resume in a new attempt once the reviewer
+  // answers. The reviewer's app sends
+  // POST /flow-runs/{flowRunId}/signals/review with a JSON payload, such as
+  // {"approved": true}, and the wait resolves to that payload. A wait has no
+  // deadline, so race it with a sleep to give up after a week.
+  // To try it by hand:
+  //   render workflows signals send <flowRunId> review --payload='{"approved": true}'
+  const reviewFuture = ctx.waitForSignal<ReviewDecision | undefined>("review");
+  const waitFuture = ctx.sleep("7d");
+  // A sleep and a signal with no payload both resolve to undefined, and
+  // either archives the post.
+  const decision = await Promise.race([reviewFuture, waitFuture]);
+
+  if (decision?.approved) {
+    return ctx.step("publish", setPostState, [postId, "published"]);
+  }
+  return ctx.step("archive", setPostState, [postId, "archived"]);
+});

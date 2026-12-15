@@ -41,6 +41,7 @@ from render.workflows.durable_context import (
     UNSET as UNSET,
     Unset as Unset,
     _ConcurrentStepError as _ConcurrentStepError,
+    _SIGNAL_CHANNEL_RE as _SIGNAL_CHANNEL_RE,
     _StepLoop as _StepLoop,
     _advance_attempt as _advance_attempt,
     _child_output as _child_output,

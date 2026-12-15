@@ -3,6 +3,8 @@
 Never executed. See README.md in this directory.
 """
 
+from typing import Any
+
 from typing_extensions import assert_type
 
 from render import FlowContext, Retry, TaskContext, Workflows
@@ -59,6 +61,10 @@ def sync_flows_are_rejected(ctx: FlowContext) -> None:
 
 async def sleeps_return_none(ctx: FlowContext) -> None:
     assert_type(await ctx.sleep("5s"), None)
+
+
+async def signals_return_their_payload(ctx: FlowContext) -> None:
+    assert_type(await ctx.wait_for_signal("approval"), Any)
 
 
 def metadata_is_typed_and_read_only(ctx: FlowContext) -> None:

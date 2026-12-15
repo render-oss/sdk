@@ -184,12 +184,19 @@ class SleepRequest(Wire):
     duration_ms: int
 
 
+@dataclass
+class SignalRequest(Wire):
+    step_key: StepKey
+    signal_channel: str
+
+
 class StepType(str, Enum):
     """The kind of ctx call that recorded a step."""
 
     INLINE = "inline"
     INVOKED = "invoked"
     SLEEP = "sleep"
+    SIGNAL = "signal"
     UNKNOWN = "unknown"
     """A type this SDK doesn't know, which replay reports rather than failing
     to parse."""
@@ -216,6 +223,8 @@ class StepRecord(Wire):
     error: StepError | None = None
     # Set exactly when the step is finished.
     completed_at: datetime | None = None
+    # Signal steps only. The channel the signal arrives on.
+    signal_channel: str | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> StepRecord:
@@ -231,6 +240,7 @@ class StepRecord(Wire):
             completed_at=(
                 parse_time(d["completed_at"]) if d.get("completed_at") else None
             ),
+            signal_channel=d.get("signal_channel"),
         )
 
 

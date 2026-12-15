@@ -417,6 +417,45 @@ Rules for invoking:
   before awaiting it, the run fails with an error that names the step.
 - A flow can't invoke another flow, and a step can't call `ctx.invoke`.
 
+#### Waiting for signals
+
+`await ctx.wait_for_signal(channel_name)` pauses a flow until a signal arrives
+on that channel, such as a reviewer's approval, and returns the signal's JSON
+payload, or `None` if it was sent with no payload. The wait has no deadline:
+the attempt may suspend, and the flow resumes in a new attempt that reruns it
+from the top.
+
+```python
+@app.flow
+async def publish_after_review(ctx: FlowContext, post_id: str) -> str:
+    await ctx.step("request_review", request_review, post_id)
+    decision = await ctx.wait_for_signal("review")
+    if decision and decision.get("approved"):
+        return await ctx.step("publish", publish, post_id)
+    return await ctx.step("archive", archive, post_id)
+```
+
+Send the signal with the Render CLI or the REST API:
+
+```bash
+render workflows signals send <flowRunId> review --payload='{"approved": true}'
+
+curl -X POST "https://api.render.com/v1/flow-runs/<flowRunId>/signals/review" \
+  -H "Authorization: Bearer $RENDER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"payload": {"approved": true}}'
+```
+
+Rules for signals:
+
+- **A channel keeps its first signal.** Each wait on a channel returns the
+  first signal sent on it, even one sent before the wait started, so waiting
+  on the same channel again returns the same signal.
+- **Channel names** are 1 to 128 letters, digits, spaces, `.`, `_` or `-`.
+  Anything else raises `ValueError`.
+- **Payloads** are any JSON value up to 250 KB. Signals can only be sent to
+  flow runs that haven't finished.
+
 ### Run the Local Task Server
 
 For local development, use the Render CLI:

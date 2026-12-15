@@ -85,6 +85,8 @@ class FlowContext(Protocol):
       is over.
     - ``await ctx.invoke(...)`` runs a registered task as its own task run
       and returns its result once the task finishes.
+    - ``await ctx.wait_for_signal(...)`` waits for a signal sent to the run
+      and returns its payload.
 
     A flow runs one ``ctx`` call at a time: await each call before making
     the next. A call made while another is open, such as from
@@ -195,6 +197,26 @@ class FlowContext(Protocol):
             ValueError: A string that isn't a whole number and one unit, a
                 negative ``timedelta``, or a duration shorter than 5 seconds
                 or longer than 30 days.
+        """
+        ...
+
+    async def wait_for_signal(self, channel_name: str) -> Any:
+        """
+        Waits for a signal sent to this workflow run, and returns its payload.
+
+        A sender signals the run with
+        ``render workflows signals send <flowRunId> <channelName>`` or
+        ``POST /flow-runs/{flowRunId}/signals/{channelName}``, using the same
+        ``channel_name``. A signal sent with no payload returns ``None``.
+        Each wait on a channel gets the first signal sent on it, even one sent
+        before the wait, so waiting on the same channel again returns the same
+        signal. The wait has no deadline and can stop this attempt and resume
+        the flow in a new one.
+
+        Raises:
+            TypeError: ``channel_name`` isn't a string.
+            ValueError: ``channel_name`` isn't 1 to 128 letters, digits,
+                spaces, ``.``, ``_`` or ``-``.
         """
         ...
 

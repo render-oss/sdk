@@ -22,6 +22,7 @@ from render.client.errors import (
 from render.client.errors import TimeoutError as SdkTimeoutError
 from render.workflows._models.history import STEP_HISTORY_WINDOW, History
 from render.workflows._models.step import (
+    SignalRequest,
     SleepRequest,
     StepAttemptRecord,
     StepAttemptRequest,
@@ -313,6 +314,21 @@ class StepJournal:
         self._send(
             lambda: self._client.step_sleep(
                 SleepRequest(step_key=step_ctx.step_key, duration_ms=duration_ms)
+            )
+        )
+
+    def signal(self, step_ctx: StepContext, channel: str) -> None:
+        """Start a signal step. renderd answers without waiting for the
+        signal, which arrives through /wait."""
+        self._history.record_start(
+            step_ctx.step_key,
+            started_at=clock.now(),
+            type_=StepType.SIGNAL,
+            signal_channel=channel,
+        )
+        self._send(
+            lambda: self._client.step_signal(
+                SignalRequest(step_key=step_ctx.step_key, signal_channel=channel)
             )
         )
 

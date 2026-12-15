@@ -40,6 +40,7 @@ from render.client.errors import TimeoutError as SdkTimeoutError
 from render.version import get_user_agent
 from render.workflows._models.registration import Tasks
 from render.workflows._models.step import (
+    SignalRequest,
     SleepRequest,
     StepAttemptRequest,
     StepAttemptResponse,
@@ -468,6 +469,12 @@ class UDSClient:
     def step_sleep(self, request: SleepRequest) -> None:
         """The answer is ignored: /wait reports when the sleep finishes."""
         self._request_sync("POST", "/step-sleep", request.to_dict())
+
+    @_retry_transient_errors_sync
+    @_translate_errors_sync("signal")
+    def step_signal(self, request: SignalRequest) -> None:
+        """The answer is ignored: /wait reports when the signal arrives."""
+        self._request_sync("POST", "/step-signal", request.to_dict())
 
     @_retry_transient_errors_sync
     @_translate_errors_sync(StepOperation.WAIT)

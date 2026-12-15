@@ -15,7 +15,7 @@ CASE_KEYS = {"description", "attempt", "history", "workflow", "exchanges", "call
 # The keys a call may set, by its ctx method. Sleeps and detached tasks will add
 # their own methods.
 CALL_KEYS = {"run": {"method", "name", "args", "retry", "attempts", "catch"}}
-STEP_TYPES = {"inline", "invoked", "sleep"}
+STEP_TYPES = {"inline", "invoked", "sleep", "signal"}
 STEP_ROUTES = {"/step-inline"}
 KINDS = {"start", "attempt", "complete"}
 # The matcher ignores keys a case leaves out, so a missing one would silently
@@ -73,7 +73,8 @@ class Checker:
                 self.fail(where, f"missing {field}")
         if (
             step.get("type") in STEP_TYPES
-            and step["type"] != "sleep"
+            # A sleep or signal step has no task.
+            and step["type"] not in ("sleep", "signal")
             and not step.get("task_name")
         ):
             self.fail(where, "missing task_name")

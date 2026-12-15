@@ -1,4 +1,5 @@
-"""Inline retries for a transient operation, a durable sleep, and async steps."""
+"""Inline retries for a transient operation, a durable sleep, async steps, and
+waiting for a signal."""
 
 import logging
 from datetime import timedelta
@@ -98,6 +99,33 @@ async def check_services(ctx: FlowContext, services: list[str]) -> str:
         for service in services
     }
     return await ctx.step("summarize", summarize, statuses)
+
+
+@app.flow
+async def publish_after_review(ctx: FlowContext, post_id: str) -> str:
+    """Ask a reviewer to approve a post, then publish or archive it."""
+    await ctx.step("request_review", request_review, post_id)
+    # The wait has no deadline, and the flow can stop here and resume in a new
+    # attempt once the reviewer answers. The reviewer's app sends
+    # POST /flow-runs/{flowRunId}/signals/review with a JSON payload, such as
+    # {"approved": true}, and the wait returns that payload. To try it by hand:
+    #   render workflows signals send <flowRunId> review --payload='{"approved": true}'
+    decision = await ctx.wait_for_signal("review")
+    # A signal sent with no payload returns None, which archives the post.
+    if decision and decision.get("approved"):
+        return await ctx.step("publish", set_post_state, post_id, "published")
+    return await ctx.step("archive", set_post_state, post_id, "archived")
+
+
+def request_review(post_id: str) -> None:
+    """Stand in for notifying a reviewer."""
+    logger.info("Requesting a review of %s", post_id)
+
+
+def set_post_state(post_id: str, state: str) -> str:
+    """Stand in for a content API."""
+    logger.info("Setting %s to %s", post_id, state)
+    return f"{post_id}:{state}"
 
 
 if __name__ == "__main__":

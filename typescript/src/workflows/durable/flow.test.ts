@@ -52,6 +52,7 @@ const USE_STEP_RE = /use ctx\.step to run a function/;
 const USE_INVOKE_RE = /is a registered task; use ctx\.invoke to run it/;
 const SLEEP_LIMIT_RE = /at most 30 days/;
 const SLEEP_MINIMUM_RE = /at least 5 seconds/;
+const SIGNAL_CHANNEL_RE = /needs a channelName of 1 to 128/;
 const INVALID_DURATION_RE = /Invalid duration/;
 const WHOLE_MS_RE = /whole, non-negative number of milliseconds/;
 const CALENDAR_UNITS_RE = /Invalid duration P1M: .* not weeks, months or years/;
@@ -89,6 +90,8 @@ class FakeDurableServer {
   readonly requests: { path: string; body: any }[] = [];
   /** Whether /wait finds open sleeps due. */
   sleepsDue = true;
+  /** Signals sent through the REST API, by name, as the output the API stores for them. */
+  readonly signals = new Map<string, string | undefined>();
   wait: (childRunId: string) => WaitResponse = () => ({
     action: "done",
     complete: { output: b64(["child result"]) },
@@ -237,6 +240,14 @@ class FakeDurableServer {
         this.record({ ...this.base(body, now), type: "sleep", input: b64(body.duration_ms) });
         return EMPTY_BODY;
       }
+      case "/step-signal": {
+        this.record({
+          ...this.base(body, now),
+          type: "signal",
+          signal_channel: body.signal_channel,
+        });
+        return EMPTY_BODY;
+      }
       case "/wait":
         return this.waitOn(body, now);
       default:
@@ -247,7 +258,8 @@ class FakeDurableServer {
   /**
    * Like the server: an awaited step that's already complete answers with its
    * recorded outcome, an open invoked step completes when its task finishes
-   * (`wait`), and an open sleep completes once `sleepsDue` is set. Any other
+   * (`wait`), an open sleep completes once `sleepsDue` is set, and an open
+   * signal completes once `signals` has its name. Any other
    * open step is a 400.
    */
   private waitOn(body: WaitTargetsRequest, now: string): WaitTargetsResponse {
@@ -263,6 +275,12 @@ class FakeDurableServer {
       };
       if (!row.completed_at && row.type === "sleep") {
         if (this.sleepsDue) {
+          complete();
+        }
+      } else if (!row.completed_at && row.type === "signal") {
+        const name = row.signal_channel ?? "";
+        if (this.signals.has(name)) {
+          row.output = this.signals.get(name);
           complete();
         }
       } else if (!row.completed_at) {
@@ -1281,7 +1299,7 @@ describe("workflow", () => {
     it("fails the run on an unknown step type", async () => {
       flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
       await serve("wf");
-      recorded({ type: "signal" });
+      recorded({ type: "timer" });
       await server.execute();
       expect(server.lastCallback().error?.determinism?.kind).toBe("unknown_type");
     });
@@ -1714,6 +1732,149 @@ describe("workflow", () => {
         reason: "system_error",
         details: expect.stringContaining("workflow execution is paused"),
       });
+    });
+  });
+
+  describe("ctx.waitForSignal", () => {
+    function recordedSignal(name: string, completed: boolean, output?: string): void {
+      server.attempt = 1;
+      server.steps.set(0, {
+        step_key: { seq: 0 },
+        type: "signal",
+        task_name: "",
+        signal_channel: name,
+        workflow_attempt: 0,
+        output,
+        started_at: new Date().toISOString(),
+        ...(completed ? { completed_at: new Date().toISOString(), completion_batch: 1 } : {}),
+      });
+    }
+
+    it("registers the signal and returns its payload", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        const approval = await ctx.waitForSignal<{ approved: boolean }>("approval");
+        return approval.approved ? "approved" : "rejected";
+      });
+      await serve("wf");
+      server.signals.set("approval", b64([{ approved: true }]));
+
+      await server.execute();
+      expect(server.requests.find((r) => r.path === "/step-signal")?.body).toEqual({
+        step_key: { seq: 0 },
+        signal_channel: "approval",
+      });
+      expect(waits()).toEqual([[{ seq: 0 }]]);
+      expect(server.output()).toBe("approved");
+    });
+
+    it("resolves to undefined for a signal with no payload", async () => {
+      flow({ name: "wf" }, async (ctx) => ({ payload: await ctx.waitForSignal("go") }));
+      await serve("wf");
+      server.signals.set("go", undefined);
+      await server.execute();
+      expect(server.output()).toEqual({});
+    });
+
+    it("suspends until the signal arrives, then resumes without registering it again", async () => {
+      const prep = vi.fn();
+      flow({ name: "wf" }, async (ctx) => {
+        await ctx.step("prep", prep);
+        return ctx.waitForSignal("approval");
+      });
+      await serve("wf");
+
+      expect(await server.execute()).toEqual({ outcome: "stopped" });
+      expect(server.callbacks).toEqual([]);
+
+      server.signals.set("approval", b64(["yes"]));
+      server.requests.length = 0;
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      expect(server.paths()).toEqual(["/input", "/wait", "/callback"]);
+      expect(prep).toHaveBeenCalledTimes(1);
+      expect(server.output()).toBe("yes");
+    });
+
+    it("replays a received signal from history without waiting", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.waitForSignal("approval"));
+      await serve("wf");
+      recordedSignal("approval", true, b64(["recorded"]));
+      await server.execute();
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+      expect(server.output()).toBe("recorded");
+    });
+
+    it("waits on a recorded open signal", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.waitForSignal("approval"));
+      await serve("wf");
+      recordedSignal("approval", false);
+      expect(await server.execute()).toEqual({ outcome: "stopped" });
+      expect(server.paths()).toEqual(["/input", "/wait"]);
+    });
+
+    it("doesn't stop the flow on a signal it never awaits", async () => {
+      flow({ name: "wf" }, async (ctx) => {
+        ctx.waitForSignal("maybe");
+        return ctx.step("after", () => "done");
+      });
+      await serve("wf");
+      expect(await server.execute()).toEqual({ outcome: "completed" });
+      expect(server.output()).toBe("done");
+      expect(waits()).toEqual([]);
+    });
+
+    it("races a signal against a sleep", async () => {
+      flow({ name: "wf" }, (ctx) =>
+        Promise.race([ctx.waitForSignal("approval"), ctx.sleep("1h").then(() => "timed out")]),
+      );
+      await serve("wf");
+      server.sleepsDue = false;
+      server.signals.set("approval", b64(["approved"]));
+      await server.execute();
+      expect(waits()).toEqual([[{ seq: 0 }, { seq: 1 }]]);
+      expect(server.output()).toBe("approved");
+    });
+
+    it("fails the run when a replayed signal's name changed", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.waitForSignal("approval"));
+      await serve("wf");
+      recordedSignal("cancel", true);
+      await server.execute();
+      expect(server.lastCallback().error?.determinism).toMatchObject({
+        kind: "input_hash",
+        expected: "signal cancel()",
+        actual: "signal approval()",
+      });
+    });
+
+    it("fails the run when a signal replaces another step type", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.waitForSignal("approval"));
+      await serve("wf");
+      server.attempt = 1;
+      server.steps.set(0, {
+        step_key: { seq: 0 },
+        type: "sleep",
+        task_name: "",
+        workflow_attempt: 0,
+        input: b64(1000),
+        started_at: new Date().toISOString(),
+        completed_at: new Date().toISOString(),
+        completion_batch: 1,
+      });
+      await server.execute();
+      expect(server.lastCallback().error?.determinism?.kind).toBe("type");
+    });
+
+    it.each([
+      ["an empty channelName", ""],
+      ["a non-string channelName", 42],
+      ["a name with a slash", "a/b"],
+      ["a name over 128 characters", "a".repeat(129)],
+    ])("rejects %s", async (_name, name) => {
+      flow({ name: "wf" }, (ctx) => ctx.waitForSignal(name as string));
+      await serve("wf");
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(SIGNAL_CHANNEL_RE);
+      expect(server.paths()).toEqual(["/input", "/callback"]);
     });
   });
 
@@ -2191,6 +2352,8 @@ describe("FlowContext types", () => {
       // @ts-expect-error no exponents
       await ctx.sleep("1e3s");
       await ctx.sleep(90_000);
+      expectTypeOf(await ctx.waitForSignal("s")).toEqualTypeOf<unknown>();
+      expectTypeOf(await ctx.waitForSignal<{ ok: boolean }>("s")).toEqualTypeOf<{ ok: boolean }>();
       // @ts-expect-error not a duration
       await ctx.sleep({ hours: 1 });
     });

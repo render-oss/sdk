@@ -24,6 +24,7 @@ from render.workflows.client import (
     RunSubtaskResponse as RunSubtaskResponse,
     SdkTimeoutError as SdkTimeoutError,
     ServerError as ServerError,
+    SignalRequest as SignalRequest,
     SleepRequest as SleepRequest,
     Status as Status,
     StepAttemptRequest as StepAttemptRequest,

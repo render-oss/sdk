@@ -3,6 +3,7 @@ from render.workflows._models.step import (
     Any as Any,
     Enum as Enum,
     Payload as Payload,
+    SignalRequest as SignalRequest,
     SleepRequest as SleepRequest,
     StepAttempt as StepAttempt,
     StepAttemptData as StepAttemptData,

@@ -84,6 +84,21 @@ def sleep_divergence(
     )
 
 
+def signal_divergence(recorded: StepRecord, channel: str) -> DeterminismDetails | None:
+    kind = _type_divergence(recorded.type_, StepType.SIGNAL)
+    if kind is None:
+        if recorded.signal_channel == channel:
+            return None
+        kind = DeterminismKind.INPUT_HASH
+    return DeterminismDetails(
+        step_key=recorded.step_key,
+        kind=kind,
+        workflow_attempt=recorded.workflow_attempt,
+        expected=_describe_recorded(recorded),
+        actual=_describe_signal(channel),
+    )
+
+
 def _type_divergence(
     recorded_type: StepType, call_type: StepType = StepType.INLINE
 ) -> DeterminismKind | None:
@@ -108,6 +123,8 @@ def _describe_recorded(recorded: StepRecord) -> str:
             else "<missing recorded input>"
         )
         return _describe_sleep(duration)
+    if recorded.type_ is StepType.SIGNAL:
+        return _describe_signal(recorded.signal_channel or "")
     args = (
         _canonical(recorded.input_) if recorded.input_ else "[<missing recorded input>]"
     )
@@ -119,6 +136,11 @@ def _describe_recorded(recorded: StepRecord) -> str:
 
 def _describe_sleep(duration_ms: str) -> str:
     return f"sleep({duration_ms}ms)"
+
+
+def _describe_signal(channel: str) -> str:
+    # A signal step's name is its channel, and it has no input.
+    return _describe(StepType.SIGNAL, channel, "[]")
 
 
 def _describe(step_type: StepType, name: str, canonical_args: str) -> str:

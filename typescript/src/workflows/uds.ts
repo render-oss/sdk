@@ -13,6 +13,7 @@ import type {
   RegisterTasksRequest,
   RunSubtaskRequest,
   RunSubtaskResponse,
+  SignalRequest,
   SleepRequest,
   StepAttemptRequest,
   StepAttemptResponse,
@@ -170,6 +171,14 @@ export class UDSClient {
    */
   async stepSleep(body: SleepRequest): Promise<void> {
     await this.request<void>("/step-sleep", "POST", body);
+  }
+
+  /**
+   * Record a signal step. The server answers right away; the signal itself
+   * arrives through /wait. See SignalRequest for the contract.
+   */
+  async stepSignal(body: SignalRequest): Promise<void> {
+    await this.request<void>("/step-signal", "POST", body);
   }
 
   async wait(body: WaitTargetsRequest): Promise<WaitTargetsResponse> {

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import copy
+import json
 from datetime import datetime, timezone
 
 import httpx2
@@ -122,6 +123,43 @@ def test_each_sleep_suspends_and_the_next_attempt_replays_past_it(client, mocker
         (3, 518_400_000),
         (3, 518_400_000),
     ]
+
+
+def reviewed(seq, decision):
+    """/wait answers the signal step with its payload, encoded like a task
+    result."""
+    return WaitResult(
+        action="proceed",
+        finished=(FinishedStep(StepKey(seq=seq), output=json.dumps([decision])),),
+    )
+
+
+@pytest.mark.parametrize(
+    "decision, result",
+    [
+        ({"approved": True}, "post-1:published"),
+        ({"approved": False}, "post-1:archived"),
+        (None, "post-1:archived"),
+    ],
+)
+def test_review_suspends_until_the_signal_arrives(client, mocker, decision, result):
+    history = History()
+    requests = mocker.spy(main, "request_review")
+    client.step_signal.return_value = None
+    client.wait.return_value = WaitResult(action="suspending")
+
+    with pytest.raises(FlowSuspended), context(client, history) as ctx:
+        asyncio.run(main.publish_after_review.func(ctx, "post-1"))
+    assert requests.call_count == 1
+
+    # Once the reviewer signals the run, /wait answers the open signal step.
+    client.wait.return_value = reviewed(1, decision)
+    with context(client, history, attempt=1) as ctx:
+        assert asyncio.run(main.publish_after_review.func(ctx, "post-1")) == result
+    assert requests.call_count == 1
+    # The replay waits on the open signal step without registering it again.
+    signals = [c.args[0].signal_channel for c in client.step_signal.call_args_list]
+    assert signals == ["review"]
 
 
 @contextlib.contextmanager

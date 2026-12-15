@@ -2877,7 +2877,7 @@ async def test_open_sleep_posts_again_on_replay(mock_client):
             'inline charge("o-1")',
         ),
         (
-            {**recorded_sleep(0, 60_000), "type": "signal"},
+            {**recorded_sleep(0, 60_000), "type": "timer"},
             DeterminismKind.UNKNOWN_TYPE,
             "unknown (60000)",
         ),

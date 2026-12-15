@@ -122,6 +122,7 @@ class History:
         task_name: str | None = None,
         encoded_input: str | None = None,
         type_: StepType = StepType.INLINE,
+        signal_channel: str | None = None,
     ) -> None:
         """Start a step, as the SDK server records it."""
         # The first start of a step wins.
@@ -138,6 +139,7 @@ class History:
                 started_at=started_at,
                 task_name=task_name,
                 input_=encoded_input,
+                signal_channel=signal_channel,
             )
         )
 
@@ -256,7 +258,7 @@ def validate_steps(
                         "steps come after this unfinished step",
                         prev.step_key,
                     )
-            case StepType.SLEEP | StepType.INVOKED:
+            case StepType.SLEEP | StepType.INVOKED | StepType.SIGNAL:
                 # These keep running while the flow starts later steps.
                 pass
             case StepType.UNKNOWN:

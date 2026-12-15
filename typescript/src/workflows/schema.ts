@@ -320,7 +320,7 @@ export interface paths {
     put?: never;
     /**
      * Record an inline step's start, before its first attempt runs
-     * @description Workflows only. Detached tasks and sleeps are recorded by /run-subtask, /step-wait and /step-sleep.
+     * @description Workflows only. Invoked tasks, sleeps and signals are recorded by /run-subtask, /step-sleep and /step-signal.
      */
     post: {
       parameters: {
@@ -402,7 +402,7 @@ export interface paths {
     put?: never;
     /**
      * Record a failed attempt of an inline step that the SDK will retry
-     * @description Workflows only. Detached tasks and sleeps are recorded by /run-subtask, /step-wait and /step-sleep.
+     * @description Workflows only. Invoked tasks, sleeps and signals are recorded by /run-subtask, /step-sleep and /step-signal.
      */
     post: {
       parameters: {
@@ -484,7 +484,7 @@ export interface paths {
     put?: never;
     /**
      * Record an inline step's outcome
-     * @description Workflows only. Detached tasks and sleeps are recorded by /run-subtask, /step-wait and /step-sleep.
+     * @description Workflows only. Invoked tasks, sleeps and signals are recorded by /run-subtask, /step-sleep and /step-signal.
      */
     post: {
       parameters: {
@@ -708,6 +708,86 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/step-signal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Wait in a workflow for a signal sent to its run
+     * @description Workflows only. Records a signal step that a signal sent to the run on the step's channel completes. Answers without waiting for the signal; block on it with /wait.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["SignalRequest"];
+        };
+      };
+      responses: {
+        /** @description OK */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Malformed request, an invalid channel, or a step key already recorded as another type of step. Do not retry. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description The run was canceled (code run_cancelled). Stop without reporting a failure. Do not retry. */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["StepConflictError"];
+          };
+        };
+        /** @description A workflow limit was exceeded. Fail the run. */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["LimitError"];
+          };
+        };
+        /** @description Internal server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Temporarily unavailable, or workflow execution is paused. Retry with bounded backoff, then end the attempt as a system error. */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/wait": {
     parameters: {
       query?: never;
@@ -719,7 +799,7 @@ export interface paths {
     put?: never;
     /**
      * Block a workflow on the steps it is waiting for
-     * @description Workflows only. Takes the invoked and sleep steps the workflow is blocked on. A task run's result completes its step, as does a sleep's wake time, and the answer is proceed with each completed step's result. A step that is already complete resolves at once. Otherwise suspends the attempt and answers suspending.
+     * @description Workflows only. Takes the invoked, sleep and signal steps the workflow is blocked on. A task run's result completes its step, as do a sleep's wake time and a signal sent to the run, and the answer is proceed with each completed step's result. A step that is already complete resolves at once. Otherwise suspends the attempt and answers suspending.
      */
     post: {
       parameters: {
@@ -872,9 +952,9 @@ export interface components {
     };
     StepRecord: {
       step_key: components["schemas"]["StepKey"];
-      /** @description inline | invoked | sleep. An unknown value is a determinism error. */
+      /** @description inline | invoked | sleep | signal. An unknown value is a determinism error. */
       type: string;
-      /** @description Empty for a sleep. */
+      /** @description Empty for a sleep or a signal. */
       task_name?: string;
       /** @description The workflow attempt that completed the step, 0 until then. A hint to how many workflow attempts the step took. */
       workflow_attempt: number;
@@ -893,6 +973,8 @@ export interface components {
        * @description Sleep steps only.
        */
       wake_at?: string;
+      /** @description Signal steps only. The channel the signal arrives on. */
+      signal_channel?: string;
       /** Format: date-time */
       started_at: string;
       /**
@@ -1027,11 +1109,16 @@ export interface components {
       complete?: components["schemas"]["TaskComplete"];
       error?: components["schemas"]["TaskError"];
     };
+    SignalRequest: {
+      step_key: components["schemas"]["StepKey"];
+      /** @description The channel the signal arrives on, as the REST call that sends the signal names it. The step completes with the first signal sent on this channel, even one sent before the step was recorded, so every signal step on the same channel gets the same signal. Its output is the signal's payload, encoded like a task result: a one-item JSON array. A signal with no payload completes the step with no output. */
+      signal_channel: string;
+    };
     WaitTargetsRequest: {
       targets: components["schemas"]["WaitTarget"][];
     };
     WaitTarget: {
-      /** @description A recorded invoked or sleep step. Its task run's result or its wake time completes it. Repeating a wait with the same step key renews it instead of registering another. */
+      /** @description A recorded invoked, sleep or signal step. Its task run's result, its wake time or the signal sent to the run completes it. Repeating a wait with the same step key renews it instead of registering another. */
       step_key: components["schemas"]["StepKey"];
     };
     WaitTargetsResponse: {

@@ -28,7 +28,7 @@ class StepFuture(Generic[T]):
     def __init__(
         self,
         step_key: StepKey,
-        kind: Literal[StepType.INVOKED, StepType.SLEEP],
+        kind: Literal[StepType.INVOKED, StepType.SLEEP, StepType.SIGNAL],
         label: str,
     ) -> None:
         self._step_key = step_key

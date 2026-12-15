@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import time
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
@@ -52,6 +53,9 @@ if TYPE_CHECKING:
 
 
 T = TypeVar("T")
+
+# The channel names renderd and the REST signal call accept.
+_SIGNAL_CHANNEL_RE = re.compile(r"[A-Za-z0-9 ._-]{1,128}")
 
 
 class _ConcurrentStepError(TerminalFlowError):
@@ -198,13 +202,19 @@ class DurableFlowContext(FlowContext):
         recorded = self._journal.unconsumed_step(self._next_seq)
         if recorded is None:
             return
+        # A signal step's name is its channel.
+        name = (
+            recorded.signal_channel
+            if recorded.type_ is StepType.SIGNAL
+            else recorded.task_name
+        )
         raise self._failure.stop(
             DeterminismError(
                 DeterminismDetails(
                     step_key=recorded.step_key,
                     kind=DeterminismKind.TYPE,
                     workflow_attempt=recorded.workflow_attempt,
-                    expected=f"{recorded.type_.value} step {recorded.task_name or ''}",
+                    expected=f"{recorded.type_.value} step {name or ''}",
                     actual="flow completion before the recorded step",
                 )
             )
@@ -289,6 +299,43 @@ class DurableFlowContext(FlowContext):
             self._journal.sleep(step_ctx, duration_ms)
             return future
 
+    async def wait_for_signal(self, channel_name: str) -> Any:
+        if not isinstance(channel_name, str):
+            raise TypeError(
+                f"ctx.wait_for_signal takes a channel_name string, "
+                f"got {type(channel_name).__name__}"
+            )
+        if not _SIGNAL_CHANNEL_RE.fullmatch(channel_name):
+            raise ValueError(
+                "ctx.wait_for_signal needs a channel_name of 1 to 128 letters, "
+                "digits, spaces, '.', '_' or '-'"
+            )
+        future = self._start_signal(channel_name)
+        return await self._wait_for(future)
+
+    def _start_signal(self, channel_name: str) -> StepFuture[Any]:
+        """Start the signal step, or settle it from its record on a replay.
+        The signal keeps the one-call-at-a-time slot until _wait_for settles
+        it."""
+        with self.start_step(channel_name, None, release=False) as (
+            step_ctx,
+            recorded_step,
+        ):
+            future: StepFuture[Any] = StepFuture(
+                step_ctx.step_key, StepType.SIGNAL, channel_name
+            )
+            if recorded_step is None:
+                self._journal.signal(step_ctx, channel_name)
+                return future
+            divergence = _determinism.signal_divergence(recorded_step, channel_name)
+            if divergence is not None:
+                raise self._failure.stop(DeterminismError(divergence))
+            # Like an invoke: an open signal step is already registered, so a
+            # replay only waits on it by its step key.
+            if recorded_step.completed_at is not None:
+                future._settle(self._outcome(future, recorded_step))
+            return future
+
     async def _wait_for(self, future: StepFuture[T]) -> T:
         """Wait until the future's step finishes and return or raise its
         outcome, or stop the attempt when renderd suspends it. Releases the
@@ -323,7 +370,7 @@ class DurableFlowContext(FlowContext):
             # A step that didn't fail has its value, None for a sleep.
             return cast("T", outcome.value)
         finally:
-            # sleep and invoke start their step with release=False, so the
+            # sleep, signal and invoke start their step with release=False, so the
             # slot stays held while the step is open in renderd. This is
             # where the step settles, so it's where the slot comes back. That
             # stops a second ctx call from starting while one is still open.
@@ -340,16 +387,32 @@ class DurableFlowContext(FlowContext):
         wire error, like a replayed step's record does."""
         if finished.error is not None:
             return StepFutureOutcome(error=finished.error)
-        if future._kind is StepType.INVOKED:
-            try:
-                return StepFutureOutcome(value=_child_output(finished.output))
-            except RenderError as e:
-                # A broken result contract, not the task's failure: the flow
-                # can't catch it, and a retry would replay the same output.
+        match future._kind:
+            case StepType.INVOKED:
+                call = "invoke"
+            case StepType.SIGNAL:
+                # A signal's payload is encoded like a task result.
+                call = "wait_for_signal"
+            case StepType.SLEEP:
+                # A sleep has no output.
+                return StepFutureOutcome()
+            case _:
+                # An SDK bug: only invoke, sleep and signal wait through a
+                # StepFuture.
                 raise self._failure.stop(
-                    TerminalFlowError(f"ctx.invoke({future._label}): {e}")
-                ) from e
-        return StepFutureOutcome()
+                    TerminalFlowError(
+                        f"step {future._step_key.seq} has unhandled kind "
+                        f"{future._kind.value!r}"
+                    )
+                )
+        try:
+            return StepFutureOutcome(value=_child_output(finished.output))
+        except RenderError as e:
+            # A broken result contract, not the task's failure: the flow
+            # can't catch it, and a retry would replay the same output.
+            raise self._failure.stop(
+                TerminalFlowError(f"ctx.{call}({future._label}): {e}")
+            ) from e
 
     async def step(self, name: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
         if not isinstance(name, str):

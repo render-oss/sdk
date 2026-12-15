@@ -117,6 +117,8 @@ export type StepKey = components["schemas"]["StepKey"];
 
 export type StepRecord = components["schemas"]["StepRecord"] & {
   completion_batch?: number;
+  /** Signal steps only. The channel the signal arrives on. */
+  signal_channel?: string;
 };
 
 export type StepAttemptRecord = components["schemas"]["StepAttemptRecord"];
@@ -152,6 +154,8 @@ export type Payload = components["schemas"]["Payload"];
 export type StepCompleteResponse = components["schemas"]["StepCompleteResponse"];
 
 export type SleepRequest = components["schemas"]["SleepRequest"];
+
+export type SignalRequest = components["schemas"]["SignalRequest"];
 
 export type WaitRequest = components["schemas"]["WaitRequest"];
 
@@ -295,6 +299,25 @@ export interface FlowContext {
    * `Temporal.Duration.from({ hours: 1, minutes: 30 })`.
    */
   sleep(duration: SleepDuration): Promise<void>;
+
+  /**
+   * Waits for a signal sent to this workflow run, and returns its payload.
+   *
+   * A sender signals the run with
+   * `render workflows signals send <flowRunId> <channelName>` or
+   * `POST /flow-runs/{flowRunId}/signals/{channelName}`, using the same
+   * `channelName`. A signal sent with no payload resolves to `undefined`.
+   * Each wait on a channel gets the first signal sent on it, even one sent
+   * before the wait, so waiting on the same channel again returns the same
+   * signal. The wait has no deadline and can stop this attempt and resume the
+   * flow in a new one. To give up after a while, race it with `ctx.sleep`.
+   *
+   * `TPayload` isn't checked at runtime.
+   *
+   * @throws {RenderError} If `channelName` isn't 1 to 128 letters, digits,
+   *   spaces, `.`, `_` or `-`.
+   */
+  waitForSignal<TPayload = unknown>(channelName: string): Promise<TPayload>;
 }
 
 /**

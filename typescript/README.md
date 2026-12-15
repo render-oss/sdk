@@ -199,6 +199,7 @@ flow({ name: "fulfillOrder" }, async (ctx, order: Order) => {
 | `ctx.step(name, fn, { retry })`         | Runs a zero-argument function inline as the step `name`              |
 | `ctx.sleep(duration)`                   | Pauses the flow for 5 seconds to 30 days. See [Sleeping](#sleeping)  |
 | `ctx.invoke(task, [args])`              | Starts a registered task as its own task run                         |
+| `ctx.waitForSignal(channelName)`        | Waits for a signal. See [Waiting for signals](#waiting-for-signals)  |
 
 Rules for flow code:
 - **Be deterministic.** A replay must make the same `ctx` calls in the same
@@ -252,6 +253,47 @@ first.
 - **Sleep for the same duration on every replay.** The duration is part of the
   replay check, so a flow that computes it from the clock outside a step fails
   when it wakes. Read the clock inside a step instead.
+
+#### Waiting for signals
+
+`ctx.waitForSignal(channelName)` pauses a flow until a signal arrives on that
+channel, such as a reviewer's approval, and resolves to the signal's JSON
+payload, or `undefined` if it was sent with no payload. The wait has no
+deadline: the attempt may stop, and the flow resumes in a new attempt that
+reruns it from the top. To give up after a while, race it with `ctx.sleep`.
+
+```typescript
+flow({ name: "publishAfterReview" }, async (ctx, postId: string) => {
+  await ctx.step("requestReview", requestReview, [postId]);
+  const decision = await Promise.race([
+    ctx.waitForSignal<{ approved: boolean } | undefined>("review"),
+    ctx.sleep("7d"),
+  ]);
+  if (decision?.approved) {
+    return ctx.step("publish", publish, [postId]);
+  }
+  return ctx.step("archive", archive, [postId]);
+});
+```
+
+Send the signal with the Render CLI or the REST API:
+
+```bash
+render workflows signals send <flowRunId> review --payload='{"approved": true}'
+
+curl -X POST "https://api.render.com/v1/flow-runs/<flowRunId>/signals/review" \
+  -H "Authorization: Bearer $RENDER_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"payload": {"approved": true}}'
+```
+
+- **A channel keeps its first signal.** Each wait on a channel resolves to the
+  first signal sent on it, even one sent before the wait started, so waiting
+  on the same channel again returns the same signal.
+- **Channel names** are 1 to 128 letters, digits, spaces, `.`, `_` or `-`.
+  Anything else throws a `RenderError`.
+- **Payloads** are any JSON value up to 250 KB. Signals can only be sent to
+  flow runs that haven't finished.
 
 For limits, supported regions and how flow runs recover, see the
 [Workflows documentation](https://render.com/docs/workflows). To start and

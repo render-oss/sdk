@@ -16,6 +16,7 @@ from render.workflows._utils.step_journal import (
     STEP_HISTORY_WINDOW as STEP_HISTORY_WINDOW,
     SdkTimeoutError as SdkTimeoutError,
     ServerError as ServerError,
+    SignalRequest as SignalRequest,
     SleepRequest as SleepRequest,
     StepAttemptRecord as StepAttemptRecord,
     StepAttemptRequest as StepAttemptRequest,

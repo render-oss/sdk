@@ -7,7 +7,7 @@
         "step_key": {
           "seq": 0
         },
-        "type": "signal",
+        "type": "timer",
         "task_name": "charge_card",
         "workflow_attempt": 0,
         "input": {
