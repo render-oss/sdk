@@ -112,8 +112,9 @@ def sync_detailed(
 ) -> Response[BuildWithDeploys | Error]:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -157,8 +158,9 @@ def sync(
 ) -> BuildWithDeploys | Error | None:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -197,8 +199,9 @@ async def asyncio_detailed(
 ) -> Response[BuildWithDeploys | Error]:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -240,8 +243,9 @@ async def asyncio(
 ) -> BuildWithDeploys | Error | None:
     """Trigger a build
 
-     Start a new build of the build source at the current HEAD of its
-    branch, even if an up-to-date build already exists.
+     Start a new build of the build source, even if an up-to-date build
+    already exists. Builds at the current HEAD of the build source's branch
+    unless `commitId` is specified.
 
     By default, all services linked to the build source with autodeploy enabled
     will be deployed. Use `deploy.serviceScope` to override this and choose specific

@@ -276,8 +276,9 @@ type ClientInterface interface {
 
 	// TriggerBuildSourceBuildWithBody Trigger a build
 	//
-	// Start a new build of the build source at the current HEAD of its
-	// branch, even if an up-to-date build already exists.
+	// Start a new build of the build source, even if an up-to-date build
+	// already exists. Builds at the current HEAD of the build source's branch
+	// unless `commitId` is specified.
 	//
 	// By default, all services linked to the build source with autodeploy enabled
 	// will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -296,8 +297,9 @@ type ClientInterface interface {
 
 	// TriggerBuildSourceBuild Trigger a build
 	//
-	// Start a new build of the build source at the current HEAD of its
-	// branch, even if an up-to-date build already exists.
+	// Start a new build of the build source, even if an up-to-date build
+	// already exists. Builds at the current HEAD of the build source's branch
+	// unless `commitId` is specified.
 	//
 	// By default, all services linked to the build source with autodeploy enabled
 	// will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -3843,8 +3845,9 @@ func (c *Client) ListBuildsInBuildSource(ctx context.Context, buildSourceId exte
 
 // TriggerBuildSourceBuildWithBody Trigger a build
 //
-// Start a new build of the build source at the current HEAD of its
-// branch, even if an up-to-date build already exists.
+// Start a new build of the build source, even if an up-to-date build
+// already exists. Builds at the current HEAD of the build source's branch
+// unless `commitId` is specified.
 //
 // By default, all services linked to the build source with autodeploy enabled
 // will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -3873,8 +3876,9 @@ func (c *Client) TriggerBuildSourceBuildWithBody(ctx context.Context, buildSourc
 
 // TriggerBuildSourceBuild Trigger a build
 //
-// Start a new build of the build source at the current HEAD of its
-// branch, even if an up-to-date build already exists.
+// Start a new build of the build source, even if an up-to-date build
+// already exists. Builds at the current HEAD of the build source's branch
+// unless `commitId` is specified.
 //
 // By default, all services linked to the build source with autodeploy enabled
 // will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -29919,8 +29923,9 @@ type ClientWithResponsesInterface interface {
 
 	// TriggerBuildSourceBuildWithBodyWithResponse Trigger a build
 	//
-	// Start a new build of the build source at the current HEAD of its
-	// branch, even if an up-to-date build already exists.
+	// Start a new build of the build source, even if an up-to-date build
+	// already exists. Builds at the current HEAD of the build source's branch
+	// unless `commitId` is specified.
 	//
 	// By default, all services linked to the build source with autodeploy enabled
 	// will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -29939,8 +29944,9 @@ type ClientWithResponsesInterface interface {
 
 	// TriggerBuildSourceBuildWithResponse Trigger a build
 	//
-	// Start a new build of the build source at the current HEAD of its
-	// branch, even if an up-to-date build already exists.
+	// Start a new build of the build source, even if an up-to-date build
+	// already exists. Builds at the current HEAD of the build source's branch
+	// unless `commitId` is specified.
 	//
 	// By default, all services linked to the build source with autodeploy enabled
 	// will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -63538,8 +63544,9 @@ func (c *ClientWithResponses) ListBuildsInBuildSourceWithResponse(ctx context.Co
 
 // TriggerBuildSourceBuildWithBodyWithResponse Trigger a build
 //
-// Start a new build of the build source at the current HEAD of its
-// branch, even if an up-to-date build already exists.
+// Start a new build of the build source, even if an up-to-date build
+// already exists. Builds at the current HEAD of the build source's branch
+// unless `commitId` is specified.
 //
 // By default, all services linked to the build source with autodeploy enabled
 // will be deployed. Use `deploy.serviceScope` to override this and choose specific
@@ -63564,8 +63571,9 @@ func (c *ClientWithResponses) TriggerBuildSourceBuildWithBodyWithResponse(ctx co
 
 // TriggerBuildSourceBuildWithResponse Trigger a build
 //
-// Start a new build of the build source at the current HEAD of its
-// branch, even if an up-to-date build already exists.
+// Start a new build of the build source, even if an up-to-date build
+// already exists. Builds at the current HEAD of the build source's branch
+// unless `commitId` is specified.
 //
 // By default, all services linked to the build source with autodeploy enabled
 // will be deployed. Use `deploy.serviceScope` to override this and choose specific

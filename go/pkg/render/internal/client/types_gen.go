@@ -4047,8 +4047,19 @@ type ListBuildsInBuildSourceParams struct {
 // TriggerBuildSourceBuildJSONBody defines parameters for TriggerBuildSourceBuild.
 type TriggerBuildSourceBuildJSONBody struct {
 	// ClearCache If `clear`, Render clears the build source's build cache before building. This can be useful if you're experiencing issues with your build.
-	ClearCache *externalRef3.BuildClearCache  `json:"clearCache,omitempty"`
-	Deploy     *externalRef3.BuildDeployInput `json:"deploy,omitempty"`
+	ClearCache *externalRef3.BuildClearCache `json:"clearCache,omitempty"`
+
+	// CommitId The SHA (or Git ref) of a specific commit in the build source's
+	// repository to build. Defaults to the latest commit on the build
+	// source's branch.
+	//
+	// Requires `deploy.serviceScope` to be `none` or `custom`.
+	//
+	// If `commitId` is not the current `HEAD` of the build source's
+	// branch, autodeploy is turned off for each service that receives
+	// a deploy from this build.
+	CommitId *string                        `json:"commitId,omitempty"`
+	Deploy   *externalRef3.BuildDeployInput `json:"deploy,omitempty"`
 }
 
 // GetEnvVarsForBuildSourceParams defines parameters for GetEnvVarsForBuildSource.
