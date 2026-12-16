@@ -24,7 +24,8 @@ class ProjectPOSTEnvironmentInput:
         protected_status (ProtectedStatus | Unset): Indicates whether an environment is `unprotected` or `protected`.
             Only admin users can perform destructive actions in `protected` environments.
         network_isolation_enabled (bool | Unset): Indicates whether network connections across environments are allowed.
-        ip_allow_list (list[CidrBlockAndDescription] | Unset):
+        ip_allow_list (list[CidrBlockAndDescription] | Unset): IP allow list for this environment. Available to
+            Enterprise and Scale workspaces.
     """
 
     name: str

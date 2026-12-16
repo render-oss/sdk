@@ -2324,6 +2324,7 @@ type Environment struct {
 
 // EnvironmentPATCHInput defines model for environmentPATCHInput.
 type EnvironmentPATCHInput struct {
+	// IpAllowList IP allow list for this environment. Available to Enterprise and Scale workspaces.
 	IpAllowList *[]CidrBlockAndDescription `json:"ipAllowList,omitempty"`
 	Name        *string                    `json:"name,omitempty"`
 
@@ -2336,6 +2337,7 @@ type EnvironmentPATCHInput struct {
 
 // EnvironmentPOSTInput defines model for environmentPOSTInput.
 type EnvironmentPOSTInput struct {
+	// IpAllowList IP allow list for this environment. Available to Enterprise and Scale workspaces.
 	IpAllowList *[]CidrBlockAndDescription `json:"ipAllowList,omitempty"`
 	Name        string                     `json:"name"`
 
@@ -3009,6 +3011,7 @@ type ProjectPATCHInput struct {
 
 // ProjectPOSTEnvironmentInput defines model for projectPOSTEnvironmentInput.
 type ProjectPOSTEnvironmentInput struct {
+	// IpAllowList IP allow list for this environment. Available to Enterprise and Scale workspaces.
 	IpAllowList *[]CidrBlockAndDescription `json:"ipAllowList,omitempty"`
 	Name        string                     `json:"name"`
 
