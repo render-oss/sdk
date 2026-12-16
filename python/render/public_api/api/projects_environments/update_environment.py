@@ -111,6 +111,10 @@ def sync_detailed(
 
      Update the details of the environment with the provided ID.
 
+    Enabling environment protection or network isolation requires Pro or higher (Professional or higher
+    on legacy pricing).
+    Requests that fail this plan check return `403`.
+
     Args:
         environment_id (str):
         body (EnvironmentPATCHInput):
@@ -145,6 +149,10 @@ def sync(
 
      Update the details of the environment with the provided ID.
 
+    Enabling environment protection or network isolation requires Pro or higher (Professional or higher
+    on legacy pricing).
+    Requests that fail this plan check return `403`.
+
     Args:
         environment_id (str):
         body (EnvironmentPATCHInput):
@@ -173,6 +181,10 @@ async def asyncio_detailed(
     """Update environment
 
      Update the details of the environment with the provided ID.
+
+    Enabling environment protection or network isolation requires Pro or higher (Professional or higher
+    on legacy pricing).
+    Requests that fail this plan check return `403`.
 
     Args:
         environment_id (str):
@@ -205,6 +217,10 @@ async def asyncio(
     """Update environment
 
      Update the details of the environment with the provided ID.
+
+    Enabling environment protection or network isolation requires Pro or higher (Professional or higher
+    on legacy pricing).
+    Requests that fail this plan check return `403`.
 
     Args:
         environment_id (str):

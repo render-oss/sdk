@@ -890,6 +890,9 @@ type ClientInterface interface {
 	//
 	// Update the details of the environment with the provided ID.
 	//
+	// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+	// Requests that fail this plan check return `403`.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /environments/{environmentId} (the `UpdateEnvironment` operationId).
@@ -898,6 +901,9 @@ type ClientInterface interface {
 	// UpdateEnvironment Update environment
 	//
 	// Update the details of the environment with the provided ID.
+	//
+	// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+	// Requests that fail this plan check return `403`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -5079,6 +5085,9 @@ func (c *Client) RetrieveEnvironment(ctx context.Context, environmentId string, 
 //
 // Update the details of the environment with the provided ID.
 //
+// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+// Requests that fail this plan check return `403`.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PATCH /environments/{environmentId} (the `UpdateEnvironment` operationId).
@@ -5097,6 +5106,9 @@ func (c *Client) UpdateEnvironmentWithBody(ctx context.Context, environmentId st
 // UpdateEnvironment Update environment
 //
 // Update the details of the environment with the provided ID.
+//
+// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+// Requests that fail this plan check return `403`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -30597,6 +30609,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Update the details of the environment with the provided ID.
 	//
+	// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+	// Requests that fail this plan check return `403`.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /environments/{environmentId} (the `UpdateEnvironment` operationId).
@@ -30605,6 +30620,9 @@ type ClientWithResponsesInterface interface {
 	// UpdateEnvironmentWithResponse Update environment
 	//
 	// Update the details of the environment with the provided ID.
+	//
+	// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+	// Requests that fail this plan check return `403`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -64590,6 +64608,9 @@ func (c *ClientWithResponses) RetrieveEnvironmentWithResponse(ctx context.Contex
 //
 // Update the details of the environment with the provided ID.
 //
+// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+// Requests that fail this plan check return `403`.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PATCH /environments/{environmentId} (the `UpdateEnvironment` operationId).
@@ -64604,6 +64625,9 @@ func (c *ClientWithResponses) UpdateEnvironmentWithBodyWithResponse(ctx context.
 // UpdateEnvironmentWithResponse Update environment
 //
 // Update the details of the environment with the provided ID.
+//
+// Enabling environment protection or network isolation requires Pro or higher (Professional or higher on legacy pricing).
+// Requests that fail this plan check return `403`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
