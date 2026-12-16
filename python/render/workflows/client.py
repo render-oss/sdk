@@ -478,11 +478,11 @@ class UDSClient:
 
     @_retry_transient_errors_sync
     @_translate_errors_sync(StepOperation.WAIT)
-    def wait(self, targets: list[StepKey]) -> WaitResult:
+    def wait(self, targets: list[StepKey], batch: int) -> WaitResult:
         return self._request_object(
             StepOperation.WAIT,
             "/wait",
-            wait_request(targets),
+            wait_request(targets, batch),
             lambda d: wait_result(targets, d),
             timeout=_WAIT_TIMEOUT,
         )

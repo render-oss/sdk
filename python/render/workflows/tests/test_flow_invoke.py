@@ -38,7 +38,7 @@ def charge(ctx, order_id: str) -> str:
     return order_id
 
 
-def recorded_invoke(seq, args, *, done_at=None, output=None, error=None):
+def recorded_invoke(seq, args, *, done_at=None, output=None, error=None, batch=None):
     step: dict[str, Any] = {
         "step_key": {"seq": seq},
         "type": "invoked",
@@ -53,6 +53,8 @@ def recorded_invoke(seq, args, *, done_at=None, output=None, error=None):
             step["error"] = error
         else:
             step["output"] = encoded(output)
+    if batch is not None:
+        step["completion_batch"] = batch
     return step
 
 
@@ -105,7 +107,7 @@ async def test_invoke_starts_the_task_by_step_key_and_waits_on_it(client):
 async def test_the_flow_waits_for_an_invoked_task_before_its_next_step(client):
     order: list[str] = []
 
-    def wait(targets):
+    def wait(targets, batch):
         order.append("wait")
         return finished(0, output=["paid"])
 

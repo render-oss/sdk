@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import re
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -118,6 +119,16 @@ class DurableFlowContext(FlowContext):
     _entered: bool = False
     """Whether the context has run its attempt. A context runs one attempt."""
     _cancelled: bool = False
+    _next_batch: int
+    """Batch number for the next live /wait. Starts past the highest batch
+    recorded in history, so stamped batch numbers keep rising across the
+    run's attempts."""
+    _recorded_batches: deque[tuple[int, tuple[StepKey, ...]]]
+    """Recorded /wait batches that replay hasn't served yet. Holds keys only,
+    so truncating history still frees the steps' payloads."""
+    _held: dict[StepKey, tuple[StepFuture[Any], StepRecord]]
+    """Called steps whose recorded batch replay hasn't served yet, with the
+    future each one settles."""
 
     def __init__(self, client: UDSClient, input_response: InputResponse) -> None:
         task_run_id = input_response.task_run_id
@@ -133,9 +144,15 @@ class DurableFlowContext(FlowContext):
             0 if isinstance(input_response.attempt, Unset) else input_response.attempt
         )
         self._failure = RunFailure()
+        history = _replay_history(input_response)
+        self._recorded_batches = _completion_batches(history)
+        self._next_batch = (
+            self._recorded_batches[-1][0] + 1 if self._recorded_batches else 1
+        )
+        self._held = {}
         self._journal = StepJournal(
             client,
-            _replay_history(input_response),
+            history,
             session_id=task_run_id,
             failure=self._failure,
         )
@@ -271,7 +288,7 @@ class DurableFlowContext(FlowContext):
             # An open step already started its task, so a replay waits on it
             # by its step key and starts nothing.
             if recorded_step.completed_at is not None:
-                future._settle(self._outcome(future, recorded_step))
+                self._settle_or_hold(future, recorded_step)
             return future
 
     async def sleep(self, duration: timedelta | str) -> None:
@@ -293,7 +310,7 @@ class DurableFlowContext(FlowContext):
                 if divergence is not None:
                     raise self._failure.stop(DeterminismError(divergence))
                 if recorded_step.completed_at is not None:
-                    future._settle(self._outcome(future, recorded_step))
+                    self._settle_or_hold(future, recorded_step)
                     return future
             # The sleep finishes only through /wait.
             self._journal.sleep(step_ctx, duration_ms)
@@ -333,27 +350,40 @@ class DurableFlowContext(FlowContext):
             # Like an invoke: an open signal step is already registered, so a
             # replay only waits on it by its step key.
             if recorded_step.completed_at is not None:
-                future._settle(self._outcome(future, recorded_step))
+                self._settle_or_hold(future, recorded_step)
             return future
+
+    def _settle_or_hold(
+        self, future: StepFuture[Any], recorded_step: StepRecord
+    ) -> None:
+        """Defer a step a /wait completed until its batch is served, so replay
+        settles steps in the order the first run did."""
+        if recorded_step.completion_batch is None:
+            future._settle(self._outcome(future, recorded_step))
+        else:
+            self._held[future._step_key] = (future, recorded_step)
 
     async def _wait_for(self, future: StepFuture[T]) -> T:
         """Wait until the future's step finishes and return or raise its
         outcome, or stop the attempt when renderd suspends it. Releases the
         one-call-at-a-time slot either way. One /wait is enough: a "proceed"
-        answer finishes at least one target, and the future's step is the
-        only target. _settled raises if it didn't."""
+        answer finishes at least one target, and the future's step is the only
+        target. _settled raises if it didn't."""
         try:
             # Lets the flow's other tasks run while this call holds the
             # slot, the same as ctx.step does.
             await asyncio.sleep(0)
+            while not future.done() and self._recorded_batches:
+                self._serve_recorded_batch(future)
             if not future.done():
                 # Sent from the step thread, so the flow's loop stays free
                 # while renderd holds the request open.
                 result = await self._step_loop.call(
-                    self._journal.wait, [future._step_key]
+                    self._journal.wait, [future._step_key], self._next_batch
                 )
                 if result.action == "suspending":
                     raise self._failure.stop(FlowSuspended())
+                self._next_batch += 1
                 for finished in result.finished:
                     if finished.step_key.seq == future._step_key.seq:
                         future._settle(self._outcome(future, finished))
@@ -379,6 +409,31 @@ class DurableFlowContext(FlowContext):
                 and self._open_step.step_key == future._step_key
             ):
                 self._open_step = None
+
+    def _serve_recorded_batch(self, future: StepFuture[Any]) -> None:
+        """Settle every step the lowest recorded batch completed. Each must
+        be a step this replay has called and is holding, or replay has
+        diverged from the run that recorded the batch."""
+        batch, step_keys = self._recorded_batches.popleft()
+        for key in step_keys:
+            if key not in self._held:
+                completed = ", ".join(str(k.seq) for k in step_keys)
+                raise self._failure.stop(
+                    DeterminismError(
+                        DeterminismDetails(
+                            step_key=key,
+                            kind=DeterminismKind.TYPE,
+                            expected=f"a wait on step {completed}, which "
+                            f"wait batch {batch} completed",
+                            actual=f"a wait on step {future._step_key.seq} "
+                            f"({future._label}) before step {key.seq} was "
+                            f"called",
+                        )
+                    )
+                )
+        for key in step_keys:
+            held_future, recorded_step = self._held.pop(key)
+            held_future._settle(self._outcome(held_future, recorded_step))
 
     def _outcome(
         self, future: StepFuture[Any], finished: StepRecord | FinishedStep
@@ -743,9 +798,18 @@ class DurableFlowContext(FlowContext):
 
 
 def _replay_history(input_response: InputResponse) -> History:
-    """Validate history before replaying each outcome at its original ctx call."""
     input_response.history.validate()
     return input_response.history
+
+
+def _completion_batches(
+    history: History,
+) -> deque[tuple[int, tuple[StepKey, ...]]]:
+    by_batch: dict[int, list[StepKey]] = {}
+    for step in history.steps:
+        if step.completed_at is not None and step.completion_batch is not None:
+            by_batch.setdefault(step.completion_batch, []).append(step.step_key)
+    return deque((batch, tuple(by_batch[batch])) for batch in sorted(by_batch))
 
 
 def _step_retry(kwargs: dict[str, Any]) -> Retry | None:

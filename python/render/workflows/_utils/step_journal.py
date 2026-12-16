@@ -349,10 +349,10 @@ class StepJournal:
             lambda: self._client.run_flow_subtask(request), conflict_cancels=True
         )
 
-    def wait(self, targets: list[StepKey]) -> WaitResult:
+    def wait(self, targets: list[StepKey], batch: int) -> WaitResult:
         """Wait on open steps and record each one renderd answers as
         complete."""
-        result = self._send(lambda: self._client.wait(targets))
+        result = self._send(lambda: self._client.wait(targets, batch))
         for finished in result.finished:
             if self._history.step(finished.step_key) is None:
                 continue

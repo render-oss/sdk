@@ -2565,7 +2565,7 @@ def sleep_requests(mock_client):
     ]
 
 
-def recorded_sleep(seq, duration_ms, *, done=True):
+def recorded_sleep(seq, duration_ms, *, done=True, batch=None):
     step = {
         "step_key": {"seq": seq},
         "type": "sleep",
@@ -2576,12 +2576,14 @@ def recorded_sleep(seq, duration_ms, *, done=True):
     }
     if done:
         step["completed_at"] = "2026-10-13T21:01:01Z"
+    if batch is not None:
+        step["completion_batch"] = batch
     return step
 
 
 def wake_every_sleep(mock_client):
     """/wait answers every target as finished."""
-    mock_client.wait.side_effect = lambda targets: WaitResult(
+    mock_client.wait.side_effect = lambda targets, batch: WaitResult(
         action="proceed", finished=tuple(FinishedStep(step_key=k) for k in targets)
     )
 
@@ -2643,7 +2645,7 @@ async def test_sleep_waits_on_an_open_sleep_by_its_step_key(ctx, mock_client):
     assert await ctx.step("charge", succeeds) == "ok"
 
     assert await ctx.sleep(timedelta(days=2)) is None
-    mock_client.wait.assert_called_once_with([StepKey(seq=1)])
+    mock_client.wait.assert_called_once_with([StepKey(seq=1)], 1)
 
 
 @pytest.mark.parametrize(
@@ -2678,7 +2680,7 @@ async def test_an_open_sleep_suspends_at_its_wait(ctx, mock_client):
 
     with pytest.raises(FlowSuspended):
         await ctx.sleep(timedelta(days=2))
-    mock_client.wait.assert_called_once_with([StepKey(seq=0)])
+    mock_client.wait.assert_called_once_with([StepKey(seq=0)], 1)
 
 
 @pytest.mark.asyncio

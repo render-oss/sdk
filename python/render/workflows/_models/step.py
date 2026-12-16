@@ -225,6 +225,9 @@ class StepRecord(Wire):
     completed_at: datetime | None = None
     # Signal steps only. The channel the signal arrives on.
     signal_channel: str | None = None
+    # Batch number of the /wait that completed the step, or None if no /wait
+    # did.
+    completion_batch: int | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> StepRecord:
@@ -241,6 +244,7 @@ class StepRecord(Wire):
                 parse_time(d["completed_at"]) if d.get("completed_at") else None
             ),
             signal_channel=d.get("signal_channel"),
+            completion_batch=d.get("completion_batch"),
         )
 
 

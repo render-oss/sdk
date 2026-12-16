@@ -27,9 +27,12 @@ class WaitResult:
     finished: tuple[FinishedStep, ...] = ()
 
 
-def wait_request(targets: list[StepKey]) -> dict[str, Any]:
+def wait_request(targets: list[StepKey], batch: int) -> dict[str, Any]:
     # renderd reads each step and derives what to wait on from it.
-    return {"targets": [{"step_key": key.to_dict()} for key in targets]}
+    return {
+        "targets": [{"step_key": key.to_dict()} for key in targets],
+        "completion_batch": batch,
+    }
 
 
 def wait_result(targets: list[StepKey], d: dict[str, Any]) -> WaitResult:

@@ -202,7 +202,7 @@ def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
     )
     client = UDSClient(str(tmp_path / "test.sock"))
 
-    result = client.wait([StepKey(seq=1), StepKey(seq=2), StepKey(seq=4)])
+    result = client.wait([StepKey(seq=1), StepKey(seq=2), StepKey(seq=4)], batch=3)
 
     assert request.call_args.kwargs["path"] == "/wait"
     assert request.call_args.kwargs["body"] == {
@@ -210,7 +210,8 @@ def test_wait_sends_step_keys_and_decodes_results_by_step_key(mocker, tmp_path):
             {"step_key": {"seq": 1, "sub_key": ""}},
             {"step_key": {"seq": 2, "sub_key": ""}},
             {"step_key": {"seq": 4, "sub_key": ""}},
-        ]
+        ],
+        "completion_batch": 3,
     }
     assert request.call_args.kwargs["timeout"] == 60.0
     assert result == WaitResult(
@@ -235,7 +236,7 @@ def test_a_suspending_wait_carries_no_results(mocker, tmp_path):
     )
     client = UDSClient(str(tmp_path / "test.sock"))
 
-    assert client.wait([StepKey(seq=0)]) == WaitResult(action="suspending")
+    assert client.wait([StepKey(seq=0)], batch=1) == WaitResult(action="suspending")
 
 
 @pytest.mark.parametrize(
@@ -265,7 +266,7 @@ def test_wait_rejects_an_answer_that_breaks_the_contract(mocker, tmp_path, body)
     client = UDSClient(str(tmp_path / "test.sock"))
 
     with pytest.raises(ResponseParseError, match="wait failed to parse response"):
-        client.wait([StepKey(seq=0)])
+        client.wait([StepKey(seq=0)], batch=1)
     assert request.call_count == 1
 
 
@@ -293,7 +294,7 @@ def test_wait_rejects_results_that_dont_match_the_targets(mocker, tmp_path, resu
     client = UDSClient(str(tmp_path / "test.sock"))
 
     with pytest.raises(ResponseParseError, match="wait failed to parse response"):
-        client.wait([StepKey(seq=0), StepKey(seq=1)])
+        client.wait([StepKey(seq=0), StepKey(seq=1)], batch=1)
 
 
 def test_wait_rejects_an_answer_that_is_not_json(mocker, tmp_path):
@@ -306,7 +307,7 @@ def test_wait_rejects_an_answer_that_is_not_json(mocker, tmp_path):
     with pytest.raises(
         ResponseParseError, match="wait failed to parse response: not JSON"
     ):
-        client.wait([StepKey(seq=0)])
+        client.wait([StepKey(seq=0)], batch=1)
     assert request.call_count == 1
 
 

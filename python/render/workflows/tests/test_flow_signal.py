@@ -77,7 +77,7 @@ async def test_wait_for_signal_records_the_step_and_returns_the_payload(ctx, cli
     assert signal_requests(client) == [
         {"step_key": {"seq": 0, "sub_key": ""}, "signal_channel": "approval"}
     ]
-    client.wait.assert_called_once_with([StepKey(seq=0)])
+    client.wait.assert_called_once_with([StepKey(seq=0)], 1)
 
 
 @pytest.mark.asyncio
@@ -111,7 +111,7 @@ async def test_replay_waits_on_an_open_signal_without_recording_it_again(client)
 
     assert await ctx.wait_for_signal("approval") == "yes"
     client.step_signal.assert_not_called()
-    client.wait.assert_called_once_with([StepKey(seq=0)])
+    client.wait.assert_called_once_with([StepKey(seq=0)], 1)
 
 
 @pytest.mark.parametrize(
