@@ -15,6 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 import httpx2
+from websockets.exceptions import InvalidStatus, WebSocketException
+from websockets.sync.client import connect as connect_websocket
+from websockets.typing import Subprotocol
 
 from render.client.errors import (
     ClientError,
@@ -22,6 +25,7 @@ from render.client.errors import (
     RenderError,
     ServerError,
 )
+from render.client.errors import TimeoutError as RenderTimeoutError
 from render.client.util_sync import (
     error_context,
     handle_api_error,
@@ -159,6 +163,7 @@ from render.sandbox.errors import (
     SandboxGroupDefaultNotDeletableError,
     SandboxGroupSuspendedError,
     SandboxNotFoundError,
+    SandboxSessionUnsupportedError,
     SnapshotNotFoundError,
     SnapshotNotReadyError,
     SnapshotPlanMismatchError,
@@ -173,6 +178,11 @@ from render.sandbox.files import (
     prepare_extract_dir,
     resolve_file_dest,
     run_blocking,
+)
+from render.sandbox.process_sync import (
+    OutputCallback,
+    SyncSandboxProcess,
+    _validate_output_callback,
 )
 from render.sandbox.types import (
     Credential,
@@ -241,6 +251,9 @@ _StatusEnum = TypeVar("_StatusEnum", bound=Enum)
 # server extracts, with Content-Encoding carrying wire compression separately.
 _CONTENT_TYPE_OCTET_STREAM = "application/octet-stream"
 _CONTENT_TYPE_TAR = "application/x-tar"
+
+# The WebSocket subprotocol of an exec session, which spawn runs over.
+_EXEC_SESSION_SUBPROTOCOL = Subprotocol("render.sandbox-exec.v1")
 
 
 def _set_or_none(value: _T | Unset | None) -> _T | None:
@@ -1373,6 +1386,75 @@ class SyncSandboxApi:
                 )
         except httpx2.RequestError as exc:
             handle_httpx_exception(exc, "exec sandbox")
+
+    def spawn(
+        self,
+        sandbox_id: str,
+        command: str,
+        owner_id: str,
+        *,
+        on_stdout: OutputCallback | None = None,
+        on_stderr: OutputCallback | None = None,
+    ) -> SyncSandboxProcess:
+        _validate_output_callback(on_stdout, "on_stdout")
+        _validate_output_callback(on_stderr, "on_stderr")
+        connection = self._mint_run_token(sandbox_id, owner_id, "session")
+        try:
+            websocket = connect_websocket(
+                legacy=True,
+                uri=_websocket_uri(connection["uri"]),
+                additional_headers={"Authorization": f"Bearer {connection['token']}"},
+                subprotocols=[_EXEC_SESSION_SUBPROTOCOL],
+                # The sandbox doesn't negotiate compression; don't offer it.
+                compression=None,
+            )
+        except InvalidStatus as exc:
+            body = bytes(exc.response.body or b"")
+            _raise_session_http_error(
+                sandbox_id,
+                httpx2.Response(
+                    exc.response.status_code,
+                    headers=list(exc.response.headers.raw_items()),
+                    content=body,
+                ),
+                body.decode("utf-8", errors="replace"),
+            )
+        # asyncio.TimeoutError is TimeoutError from Python 3.11 on.
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            raise RenderTimeoutError(f"exec session connect timed out: {exc}") from exc
+        except (OSError, EOFError, WebSocketException) as exc:
+            raise ServerError(
+                f"exec session connect failed due to network error: {exc}"
+            ) from exc
+        process = SyncSandboxProcess(
+            websocket, on_stdout=on_stdout, on_stderr=on_stderr
+        )
+        process._start(command)
+        return process
+
+
+def _websocket_uri(uri: str) -> str:
+    """Point an http(s) run URI at the same place over ws(s)."""
+    for http, ws in (("https://", "wss://"), ("http://", "ws://")):
+        if uri.startswith(http):
+            return ws + uri[len(http) :]
+    return uri
+
+
+def _raise_session_http_error(
+    sandbox_id: str, response: httpx2.Response, body: str
+) -> NoReturn:
+    status_code = response.status_code
+    if status_code == 501:
+        raise SandboxSessionUnsupportedError(
+            f"sandbox {sandbox_id} runs a server that predates exec sessions; "
+            "create a new sandbox to use spawn"
+        )
+    if status_code == 409:
+        # The execution ID in the token was already used.
+        message = f"exec failed with status {status_code}"
+        raise SandboxExecError(f"{message}: {body}" if body else message)
+    _raise_sandbox_http_error(sandbox_id, response, body, "exec")
 
 
 def _load_event(data: str) -> dict[str, Any]:

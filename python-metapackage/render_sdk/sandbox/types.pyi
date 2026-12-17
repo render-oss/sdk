@@ -23,6 +23,7 @@ from render.sandbox.types import (
     SandboxGroupList as SandboxGroupList,
     SandboxList as SandboxList,
     SandboxPlan as SandboxPlan,
+    SandboxProcessResult as SandboxProcessResult,
     SandboxWaitOptions as SandboxWaitOptions,
     SharedFilesystemMount as SharedFilesystemMount,
     Snapshot as Snapshot,

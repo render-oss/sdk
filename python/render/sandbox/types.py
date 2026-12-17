@@ -292,3 +292,19 @@ class SandboxExecExit:
 
 
 SandboxExecEvent = SandboxExecOutput | SandboxExecExit
+
+
+@dataclass
+class SandboxProcessResult:
+    """How a process started with spawn ended, and everything it wrote.
+
+    exit_code is -1 when a signal ended the process, and signal then names it,
+    such as ``SIGTERM``. It is also -1, with no signal, when the sandbox stopped
+    the command before it started. stdout and stderr hold all of the process's
+    output, decoded as UTF-8 with invalid bytes replaced.
+    """
+
+    exit_code: int
+    signal: str | None
+    stdout: str
+    stderr: str

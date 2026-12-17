@@ -22,6 +22,7 @@ from render.sandbox.errors import (
     SnapshotWaitTimeoutError,
 )
 from render.sandbox.files import normalize_remote_path
+from render.sandbox.process import OutputCallback, SandboxProcess
 from render.sandbox.types import (
     Credential,
     CredentialInjection,
@@ -497,6 +498,50 @@ class SandboxClient:
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         return self.api.exec_stream(sandbox_id, command, resolved_owner_id)
+
+    async def spawn(
+        self,
+        sandbox_id: str,
+        command: str,
+        *,
+        on_stdout: OutputCallback | None = None,
+        on_stderr: OutputCallback | None = None,
+        owner_id: str | None = None,
+    ) -> SandboxProcess:
+        """Start a command in a sandbox and return a handle to write its stdin.
+
+        command is passed to ``bash -c`` in the sandbox. Returns once the
+        command is running, with its execution ID in the handle's id. Write
+        stdin with send_stdin and close_stdin, signal the process with kill,
+        and get the exit code and all of the output with wait::
+
+            async with await client.sandboxes.spawn(sandbox_id, "cat") as proc:
+                await proc.send_stdin("hello\\n")
+                await proc.close_stdin()
+                result = await proc.wait()
+
+        on_stdout and on_stderr must be synchronous callbacks. They receive
+        the raw bytes of each chunk as it arrives.
+        The callbacks run on the task that reads the connection, so a slow
+        callback holds up the rest of the output.
+        Async callbacks raise TypeError before the command starts. If a
+        callback returns an awaitable, wait raises TypeError.
+
+        Closing the handle, or leaving its ``async with`` block, kills the
+        process if it is still running. If the connection drops instead, the
+        process keeps running and its stdin closes after one minute; stop it
+        with the sandbox's stop execution endpoint and the handle's id.
+        Raises SandboxSessionUnsupportedError if the sandbox booted before
+        sandboxes supported spawn; create a new sandbox to use it.
+        """
+        resolved_owner_id = self._resolve_owner_id(owner_id)
+        return await self.api.spawn(
+            sandbox_id,
+            command,
+            resolved_owner_id,
+            on_stdout=on_stdout,
+            on_stderr=on_stderr,
+        )
 
     async def copy_from(
         self,

@@ -34,6 +34,10 @@ FILE_PAIRS = [
         SDK_ROOT / "render" / "sandbox" / "client_sync.py",
     ),
     (
+        SDK_ROOT / "render" / "sandbox" / "process.py",
+        SDK_ROOT / "render" / "sandbox" / "process_sync.py",
+    ),
+    (
         SDK_ROOT / "render" / "shared_filesystem" / "api.py",
         SDK_ROOT / "render" / "shared_filesystem" / "api_sync.py",
     ),
@@ -45,6 +49,10 @@ FILE_PAIRS = [
 
 # Simple string replacements applied line-by-line
 SYNTAX_REPLACEMENTS = [
+    # The sync websockets client warns when connect() isn't used as a context
+    # manager. SyncSandboxProcess owns and closes the connection, so connect
+    # directly. This must run before the "await " rule.
+    ("await connect_websocket(", "connect_websocket(legacy=True, "),
     ("async def ", "def "),
     ("await ", ""),
     ("async for ", "for "),
@@ -73,6 +81,19 @@ SYNTAX_REPLACEMENTS = [
         "from render.shared_filesystem.api import",
         "from render.shared_filesystem.api_sync import",
     ),
+    (
+        "from render.sandbox.process import",
+        "from render.sandbox.process_sync import",
+    ),
+    # websockets has an asyncio client and a sync one with the same API.
+    ("websockets.asyncio.client", "websockets.sync.client"),
+    # A spawned process reads its connection on a task, or a thread when sync.
+    ("_background.astart", "_background.start"),
+    ("_background.ajoin", "_background.join"),
+    ("_background.AReader", "_background.Reader"),
+    ("_background.ALock", "_background.Lock"),
+    ("__aenter__", "__enter__"),
+    ("__aexit__", "__exit__"),
     # Import path renames
     (
         "from render.experimental.object.api import",
@@ -86,6 +107,8 @@ SYNTAX_REPLACEMENTS = [
     ("to an async byte iterator", "to a byte iterator"),
     ("or an async byte iterator", "or a byte iterator"),
     ("or async byte iterator", "or byte iterator"),
+    ("run on the task that reads", "run on the thread that reads"),
+    ("``async with`` block", "``with`` block"),
 ]
 
 # Class renames use word-boundary regex to prevent substring matching
@@ -103,6 +126,7 @@ CLASS_RENAMES = [
     ("CredentialClient", "SyncCredentialClient"),
     ("SharedFilesystemClient", "SyncSharedFilesystemClient"),
     ("SharedFilesystemApi", "SyncSharedFilesystemApi"),
+    ("SandboxProcess", "SyncSandboxProcess"),
 ]
 
 HEADER = (

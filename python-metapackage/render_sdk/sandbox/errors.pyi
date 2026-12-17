@@ -23,6 +23,7 @@ from render.sandbox.errors import (
     SandboxGroupSuspendedError as SandboxGroupSuspendedError,
     SandboxNotFoundError as SandboxNotFoundError,
     SandboxNotRunningError as SandboxNotRunningError,
+    SandboxSessionUnsupportedError as SandboxSessionUnsupportedError,
     SandboxWaitTimeoutError as SandboxWaitTimeoutError,
     SnapshotCreateWaitError as SnapshotCreateWaitError,
     SnapshotFailedError as SnapshotFailedError,

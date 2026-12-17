@@ -41,6 +41,8 @@ from render.sandbox.client_sync import (
     SyncSandboxClient,
     SyncSnapshotClient,
 )
+from render.sandbox.process import SandboxProcess
+from render.sandbox.process_sync import SyncSandboxProcess
 from render.shared_filesystem.api import SharedFilesystemApi
 from render.shared_filesystem.api_sync import SyncSharedFilesystemApi
 from render.shared_filesystem.client import SharedFilesystemClient
@@ -63,6 +65,7 @@ ASYNC_SYNC_PAIRS = [
     (ImageClient, SyncImageClient),
     (BuildClient, SyncBuildClient),
     (CredentialClient, SyncCredentialClient),
+    (SandboxProcess, SyncSandboxProcess),
     (SharedFilesystemApi, SyncSharedFilesystemApi),
     (SharedFilesystemClient, SyncSharedFilesystemClient),
 ]
@@ -76,6 +79,7 @@ _ASYNC_SERVICE_MODULES = [
     "render.experimental.object.client",
     "render.sandbox.api",
     "render.sandbox.client",
+    "render.sandbox.process",
     "render.shared_filesystem.api",
     "render.shared_filesystem.client",
 ]

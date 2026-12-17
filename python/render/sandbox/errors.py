@@ -121,6 +121,14 @@ class SandboxExecError(RenderError):
     unknown event type, or unparseable event data."""
 
 
+class SandboxSessionUnsupportedError(SandboxExecError):
+    """Raised by spawn when the sandbox runs a server too old for exec sessions.
+
+    A sandbox keeps the server it booted with, so create a new sandbox to use
+    spawn. exec still works on this one.
+    """
+
+
 class SandboxExecStreamError(RenderError):
     """Raised when an exec stream delivers a terminal error event.
 

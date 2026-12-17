@@ -59,6 +59,9 @@ __all__ = [
     "SandboxNotFoundError",
     "SandboxNotRunningError",
     "SandboxPlan",
+    "SandboxProcess",
+    "SandboxProcessResult",
+    "SandboxSessionUnsupportedError",
     "SandboxWaitOptions",
     "SandboxWaitTimeoutError",
     "SharedFilesystemMount",
@@ -76,6 +79,7 @@ __all__ = [
     "SyncImageClient",
     "SyncPortClient",
     "SyncSandboxClient",
+    "SyncSandboxProcess",
     "SyncSnapshotClient",
 ]
 
