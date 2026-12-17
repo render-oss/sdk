@@ -430,6 +430,32 @@ export class SandboxSnapshotCreateWaitError extends RenderError {
   }
 }
 
+/** A sandbox reported a terminal error while running a command. */
+export class SandboxExecStreamError extends RenderError {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SandboxExecStreamError";
+    Object.setPrototypeOf(this, SandboxExecStreamError.prototype);
+  }
+}
+
+/**
+ * The sandbox can't run `spawn()` because it started before exec sessions were available.
+ * Running sandboxes keep the server they booted with; create a new sandbox to use `spawn()`.
+ */
+export class SandboxSessionUnsupportedError extends RenderError {
+  constructor(public sandboxId: string) {
+    super(
+      `Sandbox ${sandboxId} started before spawn() was available and can't run it. Create a new sandbox to use spawn().`,
+    );
+    this.name = "SandboxSessionUnsupportedError";
+    Object.setPrototypeOf(this, SandboxSessionUnsupportedError.prototype);
+  }
+}
+
 export class AbortError extends Error {
   constructor() {
     super("The operation was aborted.");

@@ -8,6 +8,7 @@ export * from "./errors.js";
 export type { ExperimentalClient } from "./experimental/index.js";
 export { Render } from "./render.js";
 export {
+  SANDBOX_PROCESS_SIGNALS,
   type Sandbox,
   type SandboxBuild,
   type SandboxBuildCreateInput,
@@ -55,6 +56,9 @@ export {
   type SandboxPortInput,
   type SandboxPortListInput,
   SandboxPortsClient,
+  SandboxProcess,
+  type SandboxProcessResult,
+  type SandboxProcessSignal,
   type SandboxRegistryCredential,
   type SandboxRegistryCredentials,
   type SandboxSharedFilesystem,
@@ -67,6 +71,7 @@ export {
   type SandboxSnapshotStatus,
   SandboxSnapshotsClient,
   type SandboxSnapshotWithCursor,
+  type SandboxSpawnOptions,
   type SandboxUploadContentType,
   type SandboxUploadData,
   type SandboxUploadOptions,

@@ -10,6 +10,7 @@ import {
   SandboxCreateWaitError,
   SandboxCredentialNotFoundError,
   SandboxEndedError,
+  SandboxExecStreamError,
   SandboxImageFailedError,
   SandboxImageWaitTimeoutError,
   SandboxNotFoundError,
@@ -33,8 +34,16 @@ import {
   saveLimitedBody,
   toDownloadOptions,
 } from "./files.js";
+import { SandboxProcess, type SandboxSpawnOptions } from "./process.js";
 import type { SandboxPlan } from "./types.js";
 
+export {
+  SANDBOX_PROCESS_SIGNALS,
+  SandboxProcess,
+  type SandboxProcessResult,
+  type SandboxProcessSignal,
+  type SandboxSpawnOptions,
+} from "./process.js";
 export type { SandboxPlan } from "./types.js";
 
 const DEFAULT_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024;
@@ -57,6 +66,8 @@ type SandboxExecErrorEvent = {
 
 type SandboxConnectOperation =
   paths["/sandboxes/{sandboxId}/runs/{operation}/token"]["post"]["parameters"]["path"]["operation"];
+
+const SESSION_OPERATION: SandboxConnectOperation = "session";
 
 type SandboxFileOperation =
   paths["/sandboxes/{sandboxId}/files/{operation}/token"]["post"]["parameters"]["path"]["operation"];
@@ -580,16 +591,7 @@ export type SandboxGroupListInput = {
   ownerId?: `tea-${string}`;
 };
 
-export class SandboxExecStreamError extends RenderError {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-    this.name = "SandboxExecStreamError";
-    Object.setPrototypeOf(this, SandboxExecStreamError.prototype);
-  }
-}
+export { SandboxExecStreamError } from "../errors.js";
 
 function resolveOwnerId(
   ownerId: `tea-${string}` | undefined,
@@ -1878,6 +1880,53 @@ export class SandboxesClient {
       err.response,
       err.code,
     );
+  }
+
+  /**
+   * Starts `command` with `bash -c` in the sandbox and returns a handle to it, so you can write to
+   * its stdin while it runs:
+   *
+   * ```ts
+   * const proc = await render.sandboxes.spawn(sandboxId, "cat");
+   * await proc.sendStdin("hello\n");
+   * await proc.closeStdin();
+   * const { exitCode, stdout } = await proc.wait();
+   * ```
+   *
+   * `close()`, or aborting `signal`, kills the command. If the connection drops, the command
+   * keeps running: see `SandboxProcess`.
+   * Resolves once the command has started. Throws `SandboxSessionUnsupportedError` for a sandbox started before `spawn()`
+   * was available.
+   */
+  async spawn(
+    sandboxId: string,
+    command: string,
+    options: SandboxSpawnOptions = {},
+  ): Promise<SandboxProcess> {
+    if (options.signal?.aborted) {
+      throw new AbortError();
+    }
+    const tokenResponse = await this.getRunConnectToken(
+      sandboxId,
+      SESSION_OPERATION,
+      options.ownerId,
+    );
+    try {
+      return await SandboxProcess.open({
+        sandboxId,
+        uri: tokenResponse.uri,
+        token: tokenResponse.token,
+        command,
+        options,
+      });
+    } catch (err) {
+      throw await this.explainEndedSandbox(
+        err,
+        sandboxId,
+        options.ownerId,
+        "Failed to start sandbox process",
+      );
+    }
   }
 
   /**
