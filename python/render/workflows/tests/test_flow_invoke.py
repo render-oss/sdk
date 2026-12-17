@@ -38,11 +38,18 @@ def charge(ctx, order_id: str) -> str:
     return order_id
 
 
-def recorded_invoke(seq, args, *, done_at=None, output=None, error=None, batch=None):
+@app.flow
+async def fulfill(ctx, order_id: str) -> str:
+    return order_id
+
+
+def recorded_invoke(
+    seq, args, *, done_at=None, output=None, error=None, batch=None, task_name="charge"
+):
     step: dict[str, Any] = {
         "step_key": {"seq": seq},
         "type": "invoked",
-        "task_name": "charge",
+        "task_name": task_name,
         "workflow_attempt": 0,
         "input": encoded(args),
         "started_at": T0.isoformat(),
@@ -318,3 +325,63 @@ def test_a_flow_that_returns_before_awaiting_an_invoke_fails_the_run(client):
     ):
         ctx.invoke(charge, "o-1")
     client.wait.assert_not_called()
+
+
+# Child flows
+
+
+@pytest.mark.asyncio
+async def test_invoke_starts_a_child_flow_like_a_task(client):
+    client.wait.return_value = finished(0, output=["shipped"])
+    ctx = DurableFlowContext(client, flow_input())
+
+    assert await ctx.invoke(fulfill, "o-1") == "shipped"
+
+    [request] = subtask_requests(client)
+    assert request["task_name"] == "fulfill"
+    assert request["step_key"] == {"seq": 0, "sub_key": ""}
+    assert json.loads(base64.b64decode(request["input"])) == ["o-1"]
+    assert waits(client) == [[0]]
+
+
+@pytest.mark.asyncio
+async def test_replay_returns_a_finished_child_flow_without_starting_it(client):
+    recorded = recorded_invoke(
+        0, ["o-1"], done_at=T0, output=["shipped"], task_name="fulfill"
+    )
+    ctx = replay_ctx(client, [recorded])
+
+    assert await ctx.invoke(fulfill, "o-1") == "shipped"
+    client.run_flow_subtask.assert_not_called()
+    client.wait.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_replay_of_a_child_flow_matches_on_its_name(client):
+    ctx = replay_ctx(client, [recorded_invoke(0, ["o-1"], done_at=T0, output=["x"])])
+
+    with pytest.raises(DeterminismError) as exc_info:
+        await ctx.invoke(fulfill, "o-1")
+    assert exc_info.value.details.kind is DeterminismKind.INPUT_HASH
+    assert exc_info.value.details.actual == 'invoked fulfill("o-1")'
+    client.run_flow_subtask.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        WireStepError(name="TaskError", message="out of stock"),
+        WireStepError(name="Canceled", message="the run was canceled"),
+    ],
+    ids=["failed", "canceled"],
+)
+async def test_a_failed_child_flow_raises_a_catchable_step_error(client, error):
+    client.wait.return_value = finished(0, error=error)
+    ctx = DurableFlowContext(client, flow_input())
+
+    with pytest.raises(StepError) as exc_info:
+        await ctx.invoke(fulfill, "o-1")
+
+    assert exc_info.value.error_name == error.name
+    assert ctx.run_failure is None

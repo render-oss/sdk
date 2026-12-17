@@ -388,7 +388,7 @@ Rules for sleeping:
   `except Exception` doesn't catch it, and if the flow catches it anyway, the
   next `ctx` call raises it again and the attempt still suspends.
 
-#### Invoking tasks
+#### Invoking tasks and flows
 
 `await ctx.invoke(task, *args)` runs a registered task as its own task run, as
 a step, and returns the task's return value. The task runs on its own instance
@@ -409,13 +409,39 @@ async def checkout(ctx: FlowContext, order_ids: list[str]) -> list[str]:
     return [await ctx.invoke(charge, o) for o in order_ids]
 ```
 
+`ctx.invoke` also takes a registered flow. The flow runs as a child flow run
+with its own steps and history, and the calling flow waits for its result the
+same way it waits for a task. If the child flow fails or is canceled,
+`ctx.invoke` raises `StepError`.
+
+```python
+@app.flow
+async def fulfill(ctx: FlowContext, order_id: str) -> str:
+    await ctx.invoke(charge, order_id)
+    return await ctx.step("ship", ship, order_id)
+
+
+@app.flow
+async def checkout_and_fulfill(ctx: FlowContext, order_ids: list[str]) -> list[str]:
+    return [await ctx.invoke(fulfill, o) for o in order_ids]
+```
+
 Rules for invoking:
 
-- **Pass the task's arguments positionally.**
+- **Pass the arguments positionally.**
 - **Await the invoke before the next `ctx` call.** `ctx.invoke` starts the
-  task when it's called. If the flow makes another `ctx` call or returns
+  run when it's called. If the flow makes another `ctx` call or returns
   before awaiting it, the run fails with an error that names the step.
-- A flow can't invoke another flow, and a step can't call `ctx.invoke`.
+- A step can't call `ctx.invoke`, and `ctx.step` doesn't take a flow. A plain
+  task can't start a flow with `ctx.run`.
+
+#### Flow run IDs
+
+The flow context exposes a read-only `ctx.metadata` object with
+`flow_run_id`, `root_flow_run_id`, and `parent_flow_run_id` fields. For a
+top-level flow, `root_flow_run_id` equals `flow_run_id` and
+`parent_flow_run_id` is `None`. For a child flow, `parent_flow_run_id` is the
+flow that invoked it and `root_flow_run_id` is the top-level flow.
 
 #### Waiting for signals
 

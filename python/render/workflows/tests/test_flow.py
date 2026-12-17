@@ -44,7 +44,7 @@ from render.workflows._models.task import (
     TaskErrorReason,
 )
 from render.workflows._models.wait import FinishedStep, WaitResult
-from render.workflows._models.wire import parse_time
+from render.workflows._models.wire import UNSET, parse_time
 from render.workflows._utils import clock
 from render.workflows.app import Workflows
 from render.workflows.client import CallbackRequest, Status, UDSClient
@@ -193,14 +193,12 @@ async def test_step_takes_a_plain_function(app, ctx):
 
 
 @pytest.mark.asyncio
-async def test_a_flow_cannot_run_a_flow(app, ctx):
+async def test_a_flow_cannot_run_a_flow_as_a_step(app, ctx):
     @app.flow
     async def other(ctx) -> None:
         pass
 
-    with pytest.raises(TypeError, match="can't invoke another flow"):
-        await ctx.invoke(other)
-    with pytest.raises(TypeError, match="can't run another flow"):
+    with pytest.raises(TypeError, match="Use ctx.invoke to run it as a child flow"):
         await ctx.step("other", other)
 
 
@@ -1625,9 +1623,49 @@ def test_flow_input_needs_a_task_run_id(mock_client):
         DurableFlowContext(mock_client, flow_input(task_run_id=""))
 
 
-def test_flow_metadata_has_the_flow_run_id(mock_client):
-    ctx = DurableFlowContext(mock_client, flow_input(task_run_id="frn-1"))
-    assert ctx.metadata == FlowRunMetadata(flow_run_id="frn-1")
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        (
+            {"task_run_id": "frn-1", "root_task_run_id": "frn-1"},
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {
+                "task_run_id": "frn-1",
+                "root_task_run_id": "",
+                "parent_task_run_id": "",
+            },
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {"task_run_id": "frn-1", "root_task_run_id": UNSET},
+            FlowRunMetadata(flow_run_id="frn-1", root_flow_run_id="frn-1"),
+        ),
+        (
+            {
+                "task_run_id": "frn-child",
+                "root_task_run_id": "frn-root",
+                "parent_task_run_id": "frn-parent",
+            },
+            FlowRunMetadata(
+                flow_run_id="frn-child",
+                root_flow_run_id="frn-root",
+                parent_flow_run_id="frn-parent",
+            ),
+        ),
+    ],
+    ids=["top-level", "empty-ids", "missing-root", "child"],
+)
+def test_flow_metadata_has_the_run_lineage(mock_client, overrides, expected):
+    ctx = DurableFlowContext(mock_client, flow_input(**overrides))
+    assert ctx.metadata == expected
+
+
+def test_flow_metadata_with_only_a_run_id_is_its_own_root():
+    metadata = FlowRunMetadata("frn-1")
+    assert metadata.root_flow_run_id == "frn-1"
+    assert metadata.parent_flow_run_id is None
 
 
 @pytest.mark.asyncio

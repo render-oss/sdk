@@ -52,6 +52,7 @@ from render.workflows.durable_context import (
     _determinism as _determinism,
     _encode_and_check_args as _encode_and_check_args,
     _one_call_at_a_time as _one_call_at_a_time,
+    _optional_id as _optional_id,
     _replay_history as _replay_history,
     _retry_at as _retry_at,
     _retry_delay_ms as _retry_delay_ms,

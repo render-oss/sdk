@@ -139,7 +139,13 @@ class DurableFlowContext(FlowContext):
                 f"inline retry mode {input_response.inline_retry_mode!r} "
                 f"isn't supported. Steps retry locally"
             )
-        self._metadata = FlowRunMetadata(flow_run_id=task_run_id)
+        self._metadata = FlowRunMetadata(
+            flow_run_id=task_run_id,
+            # A top-level flow is its own root, and has no parent.
+            root_flow_run_id=_optional_id(input_response.root_task_run_id)
+            or task_run_id,
+            parent_flow_run_id=_optional_id(input_response.parent_task_run_id),
+        )
         self._workflow_attempt = (
             0 if isinstance(input_response.attempt, Unset) else input_response.attempt
         )
@@ -238,13 +244,12 @@ class DurableFlowContext(FlowContext):
         )
 
     def invoke(self, task: Any, *args: Any, **kwargs: Any) -> Awaitable[Any]:
-        if isinstance(task, FlowDefinition):
+        # A flow target runs as a child flow run, through the same invoked
+        # step as a task.
+        if not isinstance(task, (TaskDefinition, FlowDefinition)):
             raise TypeError(
-                f"ctx.invoke({task.name}): a flow can't invoke another flow"
-            )
-        if not isinstance(task, TaskDefinition):
-            raise TypeError(
-                "ctx.invoke takes a registered task. Use ctx.step to run a function"
+                "ctx.invoke takes a registered task or flow. Use ctx.step to run "
+                "a function"
             )
         if kwargs:
             # Steps record their input as an argument list, so keyword
@@ -478,7 +483,10 @@ class DurableFlowContext(FlowContext):
         if not name:
             raise ValueError("ctx.step needs a non-empty step name")
         if isinstance(fn, FlowDefinition):
-            raise TypeError(f"ctx.step({fn.name}): a flow can't run another flow")
+            raise TypeError(
+                f"ctx.step({fn.name}): {fn.name} is a flow. "
+                f"Use ctx.invoke to run it as a child flow"
+            )
         if isinstance(fn, TaskDefinition):
             raise TypeError(
                 f"ctx.step({fn.name}): {fn.name} is a registered task. "
@@ -861,6 +869,10 @@ def _decoded_output(recorded_step: StepRecord) -> Any:
     """A finished step's recorded output."""
     output = recorded_step.output
     return serializers.decode(output) if output else None
+
+
+def _optional_id(run_id: str | Unset) -> str | None:
+    return None if isinstance(run_id, Unset) or not run_id else run_id
 
 
 def _child_output(output: str | None) -> Any:

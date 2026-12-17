@@ -4,6 +4,7 @@ from render.workflows.context import (
     Awaitable as Awaitable,
     Callable as Callable,
     FlowContext as FlowContext,
+    FlowDefinition as FlowDefinition,
     FlowRunMetadata as FlowRunMetadata,
     InputResponse as InputResponse,
     P as P,

@@ -12,6 +12,7 @@ from render.workflows._models.wire import Unset
 if TYPE_CHECKING:
     from render.workflows._models.task import InputResponse
     from render.workflows.client import UDSClient
+    from render.workflows.flow import FlowDefinition
     from render.workflows.task import Retry, TaskDefinition
 
 P = ParamSpec("P")
@@ -66,7 +67,22 @@ class TaskContext(Protocol):
 
 @dataclass(frozen=True)
 class FlowRunMetadata:
+    """Run IDs for one flow run.
+
+    A top-level flow is its own root and has no parent. A child flow, started
+    with ``ctx.invoke``, has the ID of the flow that invoked it as its parent
+    and shares that flow's root.
+    """
+
     flow_run_id: str
+    # Empty means this run is its own root, so `FlowRunMetadata(id)` from
+    # before child flows still describes a top-level flow.
+    root_flow_run_id: str = ""
+    parent_flow_run_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.root_flow_run_id:
+            object.__setattr__(self, "root_flow_run_id", self.flow_run_id)
 
 
 class FlowContext(Protocol):
@@ -83,8 +99,8 @@ class FlowContext(Protocol):
       result once it finishes.
     - ``await ctx.sleep(...)`` sleeps as a step and returns once the sleep
       is over.
-    - ``await ctx.invoke(...)`` runs a registered task as its own task run
-      and returns its result once the task finishes.
+    - ``await ctx.invoke(...)`` runs a registered task or flow as its own
+      run and returns its result once that run finishes.
     - ``await ctx.wait_for_signal(...)`` waits for a signal sent to the run
       and returns its payload.
 
@@ -100,30 +116,35 @@ class FlowContext(Protocol):
     def metadata(self) -> FlowRunMetadata: ...
 
     def invoke(
-        self, task: TaskDefinition[P, R], *args: P.args, **kwargs: P.kwargs
+        self,
+        task: TaskDefinition[P, R] | FlowDefinition[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
     ) -> Awaitable[R]:
         """
-        Run a registered task as its own task run, as a step, and return its
-        result.
+        Run a registered task or flow as its own run, as a step, and return
+        its result.
 
-        The task starts when ``invoke`` is called. Await the result before
-        the next ``ctx`` call: a ``ctx`` call made first, or a flow that
-        returns first, fails the run.
+        A flow runs as a child flow run, with this flow as its parent. The
+        run starts when ``invoke`` is called. Await the result before the
+        next ``ctx`` call: a ``ctx`` call made first, or a flow that returns
+        first, fails the run.
 
-        If the task is still running, the attempt may suspend here, and the
-        flow replays from the start once the task finishes. A replay returns
-        or raises what the first run did, and doesn't start the task again.
+        If the run is still going, the attempt may suspend here, and the
+        flow replays from the start once the run finishes. A replay returns
+        or raises what the first run did, and doesn't start the run again.
 
         Args:
-            task: The task to run.
-            *args: Positional inputs for the task. Keyword inputs aren't
-                supported.
+            task: The task or flow to run.
+            *args: Positional inputs for the task or flow. Keyword inputs
+                aren't supported.
 
         Returns:
-            The task's return value.
+            The task's or flow's return value.
 
         Raises:
-            StepError: The task failed for good. The flow can catch it.
+            StepError: The task or flow failed for good or was canceled.
+                The flow can catch it.
         """
         ...
 

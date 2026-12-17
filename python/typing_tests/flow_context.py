@@ -50,6 +50,16 @@ async def a_registered_task_runs_through_invoke(ctx: FlowContext) -> None:
 
 
 @app.flow
+async def fulfill(ctx: FlowContext, order_id: str) -> int:
+    return len(order_id)
+
+
+async def a_registered_flow_runs_through_invoke(ctx: FlowContext) -> None:
+    assert_type(await ctx.invoke(fulfill, "o-1"), int)
+    ctx.invoke(fulfill, 1)  # type: ignore[arg-type]
+
+
+@app.flow
 async def flows_are_async(ctx: FlowContext, order_id: str) -> str:
     return await ctx.step("charge", lambda: order_id)
 
@@ -69,4 +79,6 @@ async def signals_return_their_payload(ctx: FlowContext) -> None:
 
 def metadata_is_typed_and_read_only(ctx: FlowContext) -> None:
     assert_type(ctx.metadata.flow_run_id, str)
+    assert_type(ctx.metadata.root_flow_run_id, str)
+    assert_type(ctx.metadata.parent_flow_run_id, str | None)
     ctx.metadata.flow_run_id = "frn-other"  # type: ignore[misc]
