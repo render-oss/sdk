@@ -11,7 +11,7 @@ from render.sandbox._wait import DEFAULT_INTERVAL_SECONDS
 # The plans the API offered when this SDK was released, for editor hints. The
 # API can add plans at any time, and create() sends any plan string as is, so a
 # newer plan works without an SDK update.
-SandboxPlan = Literal["1c-2g", "2c-4g", "4c-8g", "8c-16g"]
+SandboxPlan = Literal["1c-2g", "2c-4g", "4c-8g", "8c-16g", "16c-32g", "32c-64g"]
 
 
 @dataclass

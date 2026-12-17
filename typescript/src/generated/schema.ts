@@ -1427,7 +1427,7 @@ export interface components {
          * @description The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.
          * @enum {string}
          */
-        sandboxPlan: "starter" | "standard" | "pro" | "1c-2g" | "2c-4g" | "4c-8g" | "8c-16g";
+        sandboxPlan: "starter" | "standard" | "pro" | "1c-2g" | "2c-4g" | "4c-8g" | "8c-16g" | "16c-32g" | "32c-64g";
         /**
          * @description How Render handles outbound traffic from the sandbox. The `allow-list` policy requires `rules`.
          * @enum {string}
