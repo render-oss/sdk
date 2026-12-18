@@ -27,7 +27,8 @@ class BuildSource:
         owner_id (str): ID of the workspace this build source belongs to.
         created_at (datetime.datetime):
         updated_at (datetime.datetime):
-        service_links (list[BuildSourceServiceLink]): Services currently linked to this build source.
+        service_links (list[BuildSourceServiceLink]): Services currently linked to this build source, leaving out PR
+            previews.
         project_id (str | Unset): ID of the project this build source is scoped to, if any.
         git (BuildSourceGit | Unset):
         image (BuildSourceImage | Unset):
