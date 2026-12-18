@@ -45,8 +45,8 @@ from render.workflows._models.task import (
     TaskErrorReason,
 )
 from render.workflows._models.wait import FinishedStep, WaitResult
-from render.workflows._models.wire import UNSET, parse_time, zstd
-from render.workflows._utils import clock
+from render.workflows._models.wire import UNSET, parse_payload, parse_time, zstd
+from render.workflows._utils import clock, serializers
 from render.workflows.app import Workflows
 from render.workflows.client import CallbackRequest, Status, UDSClient
 from render.workflows.context import FlowRunMetadata
@@ -255,14 +255,95 @@ def decode(value):
     return json.loads(base64.b64decode(value))
 
 
+def decode_payload(value, serializer):
+    return json.loads(parse_payload(value, serializer))
+
+
 def encode_zstd(data: bytes) -> str:
     """The base64 of zstd-compressed bytes, as the wire carries them."""
     return base64.b64encode(zstd().compress(data)).decode()
 
 
+@pytest.mark.parametrize(
+    ("value", "serializer"),
+    [
+        ("", 1),
+        ("x" * (serializers.MIN_COMPRESSED_BYTES - 1), 1),
+        ("x" * serializers.MIN_COMPRESSED_BYTES, 2),
+        # Sizes count bytes, not characters.
+        ("\u00e9" * (serializers.MIN_COMPRESSED_BYTES // 2), 2),
+    ],
+    ids=["empty", "below-limit", "at-limit", "multibyte"],
+)
+def test_only_large_payloads_are_compressed(value, serializer):
+    payload = serializers.step_payload(value)
+    assert payload.serializer == serializer
+    assert payload.size == len(value.encode())
+    assert parse_payload(payload.data, payload.serializer) == (value or None)
+
+
+@pytest.fixture
+def no_zstd(monkeypatch):
+    """A Python built without zstd, where importing it fails."""
+
+    def missing():
+        raise ModuleNotFoundError("No module named '_zstd'")
+
+    serializers.require_zstd.cache_clear()
+    monkeypatch.setattr(serializers, "zstd", missing)
+    yield
+    serializers.require_zstd.cache_clear()
+
+
+def test_without_zstd_only_small_payloads_encode(no_zstd):
+    small = serializers.step_payload("x" * (serializers.MIN_COMPRESSED_BYTES - 1))
+    assert small.serializer == 1
+
+    with pytest.raises(TerminalFlowError, match="need zstd"):
+        serializers.step_payload("x" * serializers.MIN_COMPRESSED_BYTES)
+
+
+@pytest.mark.asyncio
+async def test_without_zstd_a_flow_fails_before_it_starts(no_zstd, app, mock_client):
+    @app.flow
+    async def wf(ctx) -> None:
+        raise AssertionError("the flow ran")
+
+    with pytest.raises(TerminalFlowError, match="need zstd"):
+        await execute_flow(app, mock_client)
+
+    assert requests(mock_client) == []
+    callback = mock_client.post_callback.call_args.args[0]
+    assert callback.status == Status.ERROR
+    assert "need zstd" in callback.error
+
+
+@pytest.mark.parametrize(
+    "value",
+    # zstd splits its input into blocks of at most 128 KiB, so the last two
+    # values span several blocks.
+    [
+        "x" * serializers.MIN_COMPRESSED_BYTES,
+        "x" * 200_000,
+        bytes(range(256)).hex() * 1_000,
+    ],
+    ids=["at-limit", "repetitive", "many-blocks"],
+)
+def test_a_compressed_payload_is_one_frame_that_declares_its_size(value):
+    payload = serializers.step_payload(value)
+    assert payload.serializer == 2
+    data = base64.b64decode(payload.data)
+
+    assert zstd().get_frame_size(data) == len(data)
+    frame = zstd().get_frame_info(data)
+    assert frame.decompressed_size == payload.size == len(value.encode())
+
+
 def final_error(complete):
     """The StepError of a completion's final attempt."""
-    return decode(complete["outcome"]["final_attempt"]["error"]["data"])
+    payload = complete["outcome"]["final_attempt"]["error"]
+    assert payload["serializer"] == 1
+    return decode(payload["data"])
 
 
 @pytest.mark.asyncio
@@ -309,6 +390,7 @@ async def test_invalid_step_arguments_are_recorded_as_a_catchable_failure(
     assert start["step_key"] == {"seq": 0, "sub_key": ""}
     assert start["task_name"] == "charge"
     assert "input" not in start
+    assert "input_serializer" not in start
     assert complete["kind"] == "complete"
     assert complete["session_id"] == "trn-1"
     assert complete["key"] == {"seq": 0, "sub_key": ""}
@@ -377,6 +459,8 @@ async def test_inline_step_records_its_start_and_outcome(ctx, mock_client):
     start, complete = requests(mock_client)
     assert start["kind"] == "start"
     assert start["task_name"] == "charge"
+    assert start["input_serializer"] == 1
+    assert start["input_size"] == len(json.dumps(["o-1", 30]).encode())
     assert decode(start["input"]) == ["o-1", 30]
     assert "started_at" in start
     assert complete["kind"] == "complete"
@@ -485,8 +569,15 @@ async def test_lambda_step_uses_its_name(ctx, mock_client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("value", [None, "YWJj", {"items": [None, "caf\u00e9", 3]}])
-async def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
+@pytest.mark.parametrize(
+    ("value", "serializer"),
+    [
+        ({"items": [None, "caf\u00e9", 3]}, 1),
+        ({"items": [None, "caf\u00e9", 3], "notes": "caf\u00e9" * 1_000}, 2),
+    ],
+    ids=["small", "large"],
+)
+async def test_inline_step_sends_its_payloads(monkeypatch, tmp_path, value, serializer):
     client = UDSClient(str(tmp_path / "test.sock"))
     writes = []
 
@@ -500,23 +591,19 @@ async def test_inline_step_sends_base64_payloads(monkeypatch, tmp_path, value):
 
     start, complete = writes
     assert start[:2] == ("POST", "/step-inline/start")
-    assert decode(start[2]["input"]) == [value]
-    completed_at = complete[2]["outcome"]["completed_at"]
-    assert complete == (
-        "POST",
-        "/step-inline/complete",
-        {
-            "session_id": "trn-1",
-            "key": {"seq": 0, "sub_key": ""},
-            "outcome": {
-                "completed_at": completed_at,
-                "output": {
-                    "serializer": 1,
-                    "data": base64.b64encode(json.dumps(value).encode()).decode(),
-                },
-            },
-        },
-    )
+    # Sizes count the JSON's bytes before compression, not its characters.
+    assert start[2]["input_size"] == len(json.dumps([value]).encode())
+    assert start[2]["input_serializer"] == serializer
+    assert decode_payload(start[2]["input"], serializer) == [value]
+    assert complete[:2] == ("POST", "/step-inline/complete")
+    assert complete[2]["session_id"] == "trn-1"
+    assert complete[2]["key"] == {"seq": 0, "sub_key": ""}
+    outcome = complete[2]["outcome"]
+    assert set(outcome) == {"completed_at", "output"}
+    output = outcome["output"]
+    assert output["size"] == len(json.dumps(value).encode())
+    assert output["serializer"] == serializer
+    assert decode_payload(output["data"], serializer) == value
 
 
 @pytest.mark.asyncio

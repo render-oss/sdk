@@ -139,6 +139,9 @@ class DurableFlowContext(FlowContext):
                 f"inline retry mode {input_response.inline_retry_mode!r} "
                 f"isn't supported. Steps retry locally"
             )
+        # Steps compress their payloads, and whether this Python can never
+        # changes, so fail here, before the flow runs anything.
+        serializers.require_zstd()
         self._metadata = FlowRunMetadata(
             flow_run_id=task_run_id,
             # A top-level flow is its own root, and has no parent.

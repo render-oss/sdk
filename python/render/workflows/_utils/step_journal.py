@@ -39,7 +39,6 @@ from render.workflows._models.step import (
 )
 from render.workflows._models.subtask import RunSubtaskRequest
 from render.workflows._models.wait import WaitResult
-from render.workflows._models.wire import UNSET
 from render.workflows._utils import clock, serializers
 
 if TYPE_CHECKING:
@@ -163,26 +162,23 @@ class StepJournal:
     ) -> datetime:
         """Record that the step started, returning when it did."""
         started_at = clock.now()
+        request = StepStartRequest(
+            step_key=step_ctx.step_key,
+            task_name=step_ctx.name,
+            started_at=started_at.isoformat(),
+        )
+        if encoded_input is not None:
+            payload = serializers.step_payload(encoded_input)
+            request.input_ = payload.data
+            request.input_serializer = payload.serializer
+            request.input_size = payload.size
         self._history.record_start(
             step_ctx.step_key,
             task_name=step_ctx.name,
             started_at=started_at,
             encoded_input=encoded_input,
         )
-        self._send(
-            lambda: self._client.step_start(
-                StepStartRequest(
-                    step_key=step_ctx.step_key,
-                    task_name=step_ctx.name,
-                    input_=(
-                        serializers.to_wire(encoded_input)
-                        if encoded_input is not None
-                        else UNSET
-                    ),
-                    started_at=started_at.isoformat(),
-                )
-            )
-        )
+        self._send(lambda: self._client.step_start(request))
         return started_at
 
     def attempt_failed(
@@ -224,6 +220,7 @@ class StepJournal:
         """Complete the step with its encoded output. Returns the outcome
         already recorded if this one lost, such as after a partition."""
         completed_at = self._completed_at(step_ctx.step_key)
+        payload = serializers.step_payload(output)
         self._history.record_complete(
             step_ctx.step_key,
             completed_at=completed_at,
@@ -234,7 +231,7 @@ class StepJournal:
             key=step_ctx.step_key,
             outcome=StepOutcome(
                 completed_at=completed_at.isoformat(),
-                result=StepSuccess(output=serializers.payload(output)),
+                result=StepSuccess(output=payload),
             ),
         )
         return self._send_complete(request)
