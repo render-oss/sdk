@@ -3330,6 +3330,14 @@ type SandboxWithCursor struct {
 	Sandbox externalRef16.Sandbox `json:"sandbox"`
 }
 
+// ScheduleWithCursor defines model for scheduleWithCursor.
+type ScheduleWithCursor struct {
+	Cursor Cursor `json:"cursor"`
+
+	// Schedule A cron schedule that runs a task or flow with saved input.
+	Schedule externalRef20.Schedule `json:"schedule"`
+}
+
 // SecretFile defines model for secretFile.
 type SecretFile struct {
 	Content string `json:"content"`
@@ -4301,6 +4309,18 @@ type ListHostedReposParams struct {
 	Limit *LimitParam `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// CreateHostedRepoUploadUrlParams defines parameters for CreateHostedRepoUploadUrl.
+type CreateHostedRepoUploadUrlParams struct {
+	// Branch The branch the upload commits to. Defaults to `main`.
+	Branch *externalRef9.HostedRepoUploadBranchParam `form:"branch,omitempty" json:"branch,omitempty"`
+}
+
+// UploadHostedRepoSourceParams defines parameters for UploadHostedRepoSource.
+type UploadHostedRepoSourceParams struct {
+	// Branch The branch the upload commits to. Defaults to `main`.
+	Branch *externalRef9.HostedRepoUploadBranchParam `form:"branch,omitempty" json:"branch,omitempty"`
+}
+
 // ListKeyValueParams defines parameters for ListKeyValue.
 type ListKeyValueParams struct {
 	// Name Filter by name
@@ -5222,7 +5242,7 @@ type GetTaskRunsCompletedParams struct {
 	// ResolutionSeconds The resolution of the returned data
 	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
 
-	// Resource Task ID to query. When multiple task IDs are provided, they are ORed together
+	// Resource Workflow ID to query. When several workflow IDs are provided, their counts are summed. All of them must belong to one workspace and one region.
 	Resource *externalRef13.TaskResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
 
 	// State The state of task runs to filter to. When multiple state query params are provided, they are ORed together
@@ -5243,7 +5263,7 @@ type GetTaskRunsQueuedParams struct {
 	// ResolutionSeconds The resolution of the returned data
 	ResolutionSeconds *externalRef13.ResolutionParam `form:"resolutionSeconds,omitempty" json:"resolutionSeconds,omitempty"`
 
-	// Resource Task ID to query. When multiple task IDs are provided, they are ORed together
+	// Resource Workflow ID to query. When several workflow IDs are provided, their counts are summed. All of them must belong to one workspace and one region.
 	Resource *externalRef13.TaskResourceQueryParam `form:"resource,omitempty" json:"resource,omitempty"`
 }
 
@@ -5658,6 +5678,21 @@ type SuspendSandboxParams struct {
 type TerminateSandboxParams struct {
 	// OwnerId The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID.
 	OwnerId *externalRef16.OwnerId `form:"ownerId,omitempty" json:"ownerId,omitempty"`
+}
+
+// ListSchedulesParams defines parameters for ListSchedules.
+type ListSchedulesParams struct {
+	// OwnerId The ID of the workspaces to return resources for
+	OwnerId *OwnerIdParam `form:"ownerId,omitempty" json:"ownerId,omitempty"`
+
+	// WorkflowId An array of workflow IDs
+	WorkflowId *externalRef20.WorkflowIDFilterParam `form:"workflowId,omitempty" json:"workflowId,omitempty"`
+
+	// Cursor The position in the result list to start from when fetching paginated results. For details, see [Pagination](https://api-docs.render.com/reference/pagination).
+	Cursor *CursorParam `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The maximum number of items to return. For details, see [Pagination](https://api-docs.render.com/reference/pagination).
+	Limit *LimitParam `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListServicesParams defines parameters for ListServices.
@@ -6266,6 +6301,12 @@ type ConnectSandboxRunJSONRequestBody = externalRef16.SandboxConnectRequest
 
 // CreateSandboxSnapshotJSONRequestBody defines body for CreateSandboxSnapshot for application/json ContentType.
 type CreateSandboxSnapshotJSONRequestBody = externalRef16.SandboxSnapshotPOST
+
+// CreateScheduleJSONRequestBody defines body for CreateSchedule for application/json ContentType.
+type CreateScheduleJSONRequestBody = externalRef20.CreateSchedule
+
+// UpdateScheduleJSONRequestBody defines body for UpdateSchedule for application/json ContentType.
+type UpdateScheduleJSONRequestBody = externalRef20.UpdateSchedule
 
 // CreateServiceJSONRequestBody defines body for CreateService for application/json ContentType.
 type CreateServiceJSONRequestBody = ServicePOST

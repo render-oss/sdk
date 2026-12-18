@@ -80,6 +80,7 @@ from .create_deploy_body_clear_cache import CreateDeployBodyClearCache
 from .create_ephemeral_shell_body import CreateEphemeralShellBody
 from .create_ephemeral_shell_response_201 import CreateEphemeralShellResponse201
 from .create_registry_credential_body import CreateRegistryCredentialBody
+from .create_schedule import CreateSchedule
 from .create_version import CreateVersion
 from .credential_create_input import CredentialCreateInput
 from .cron_job_details import CronJobDetails
@@ -408,6 +409,8 @@ from .sandbox_snapshot_with_cursor import SandboxSnapshotWithCursor
 from .sandbox_status import SandboxStatus
 from .sandbox_with_cursor import SandboxWithCursor
 from .scale_service_body import ScaleServiceBody
+from .schedule import Schedule
+from .schedule_with_cursor import ScheduleWithCursor
 from .schemas_build_filter import SchemasBuildFilter
 from .schemas_image import SchemasImage
 from .schemas_user import SchemasUser
@@ -472,7 +475,9 @@ from .time_series_value import TimeSeriesValue
 from .trigger_build_source_build_body import TriggerBuildSourceBuildBody
 from .update_env_group_secret_file_body import UpdateEnvGroupSecretFileBody
 from .update_registry_credential_body import UpdateRegistryCredentialBody
+from .update_schedule import UpdateSchedule
 from .update_workspace_member_body import UpdateWorkspaceMemberBody
+from .upload_url import UploadUrl
 from .user import User
 from .validate_blueprint_request import ValidateBlueprintRequest
 from .validate_blueprint_response import ValidateBlueprintResponse
@@ -579,6 +584,7 @@ __all__ = (
     "CreateEphemeralShellBody",
     "CreateEphemeralShellResponse201",
     "CreateRegistryCredentialBody",
+    "CreateSchedule",
     "CreateVersion",
     "CredentialCreateInput",
     "CronJobDetails",
@@ -907,6 +913,8 @@ __all__ = (
     "SandboxStatus",
     "SandboxWithCursor",
     "ScaleServiceBody",
+    "Schedule",
+    "ScheduleWithCursor",
     "SchemasBuildFilter",
     "SchemasImage",
     "SchemasUser",
@@ -971,7 +979,9 @@ __all__ = (
     "TriggerBuildSourceBuildBody",
     "UpdateEnvGroupSecretFileBody",
     "UpdateRegistryCredentialBody",
+    "UpdateSchedule",
     "UpdateWorkspaceMemberBody",
+    "UploadUrl",
     "User",
     "ValidateBlueprintRequest",
     "ValidateBlueprintResponse",

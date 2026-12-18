@@ -11,6 +11,7 @@ class SandboxPlan(StrEnum):
     VALUE_6 = "8c-16g"
     VALUE_7 = "16c-32g"
     VALUE_8 = "32c-64g"
+    VALUE_9 = "32c-128g"
 
     def __str__(self) -> str:
         return str(self.value)

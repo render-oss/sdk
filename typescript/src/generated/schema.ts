@@ -704,6 +704,8 @@ export interface paths {
          * Create sandbox build
          * @description Start converting an OCI container image into an image that sandboxes can use. New builds run asynchronously. Retrieve the build until its status is `succeeded` or `failed`. After it succeeds, provide its ID as `buildId` when creating a sandbox.
          *
+         *     Render preserves the source image's package repository configuration. If sandboxes created from a custom Debian or Ubuntu image will run `apt-get` under an `allow-list` network policy (which permits only HTTPS egress), configure `https://` apt sources in the source image.
+         *
          *     If the group already has a pending, running, or succeeded build for the same name and image digest, Render returns that build. Retrying a failed build starts a new build.
          */
         post: operations["create-sandbox-build"];
@@ -1427,7 +1429,7 @@ export interface components {
          * @description The compute plan for the sandbox. The `starter`, `standard`, and `pro` plans are deprecated.
          * @enum {string}
          */
-        sandboxPlan: "starter" | "standard" | "pro" | "1c-2g" | "2c-4g" | "4c-8g" | "8c-16g" | "16c-32g" | "32c-64g";
+        sandboxPlan: "starter" | "standard" | "pro" | "1c-2g" | "2c-4g" | "4c-8g" | "8c-16g" | "16c-32g" | "32c-64g" | "32c-128g";
         /**
          * @description How Render handles outbound traffic from the sandbox. The `allow-list` policy requires `rules`.
          * @enum {string}

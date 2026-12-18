@@ -81,6 +81,11 @@ def _parse_response(
 
         return response_400
 
+    if response.status_code == 404:
+        response_404 = Error.from_dict(response.json())
+
+        return response_404
+
     if response.status_code == 429:
         response_429 = Error.from_dict(response.json())
 
@@ -136,7 +141,7 @@ def sync_detailed(
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
         end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
         resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
-        resource (str | Unset):  Example: tsk-xxxxx.
+        resource (str | Unset):  Example: wfl-xxxxx.
         state (GetTaskRunsCompletedState | Unset):
         aggregate_by (GetTaskRunsCompletedAggregateBy | Unset):
 
@@ -183,7 +188,7 @@ def sync(
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
         end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
         resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
-        resource (str | Unset):  Example: tsk-xxxxx.
+        resource (str | Unset):  Example: wfl-xxxxx.
         state (GetTaskRunsCompletedState | Unset):
         aggregate_by (GetTaskRunsCompletedAggregateBy | Unset):
 
@@ -225,7 +230,7 @@ async def asyncio_detailed(
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
         end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
         resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
-        resource (str | Unset):  Example: tsk-xxxxx.
+        resource (str | Unset):  Example: wfl-xxxxx.
         state (GetTaskRunsCompletedState | Unset):
         aggregate_by (GetTaskRunsCompletedAggregateBy | Unset):
 
@@ -270,7 +275,7 @@ async def asyncio(
         start_time (datetime.datetime | Unset):  Example: 2021-06-17T08:15:30Z.
         end_time (datetime.datetime | Unset):  Example: 2021-06-17T08:30:30Z.
         resolution_seconds (float | Unset):  Default: 60.0. Example: 60.
-        resource (str | Unset):  Example: tsk-xxxxx.
+        resource (str | Unset):  Example: wfl-xxxxx.
         state (GetTaskRunsCompletedState | Unset):
         aggregate_by (GetTaskRunsCompletedAggregateBy | Unset):
 
