@@ -67,14 +67,14 @@ class TaskExecutor:
     ) -> TaskResult:
         try:
             if isinstance(ctx, DurableFlowContext):
-                # A flow runs on an event loop of its own in a worker thread,
+                # A flow runs on a flow loop of its own in a worker thread,
                 # so it never shares this loop, which serves the socket and
                 # cancellation.
                 try:
                     result = await asyncio.to_thread(_run_flow, func, ctx, input_data)
                 except asyncio.CancelledError:
                     # The thread can't be interrupted, so the flow stops at
-                    # its next ctx call.
+                    # its next ctx call or block point.
                     ctx._cancel_steps()
                     raise
             else:
@@ -153,10 +153,10 @@ def _run_flow(
     input_data: list[Any] | dict[str, Any],
 ) -> Any:
     # A flow's error passes through its context, which checks the run
-    # against its history on the way out. The runner closes first, so tasks
-    # the flow left running stop before that check.
-    with ctx, asyncio.Runner() as runner:
-        return runner.run(_call_with_input(func, ctx, input_data))
+    # against its history on the way out. The flow's loop tears down first,
+    # so tasks the flow left running stop before that check.
+    with ctx:
+        return ctx._run(_call_with_input(func, ctx, input_data))
 
 
 def _call_with_input(

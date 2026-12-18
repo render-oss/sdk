@@ -19,6 +19,7 @@ from render.workflows.tests.test_flow_signal import (
     datetime as datetime,
     encoded as encoded,
     flow_input as flow_input,
+    on_flow_loop as on_flow_loop,
     recorded_signal as recorded_signal,
     replay_ctx as replay_ctx,
     signal_requests as signal_requests,

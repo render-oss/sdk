@@ -27,6 +27,7 @@ from render.workflows.tests.test_flow_invoke import (
     finished as finished,
     flow_input as flow_input,
     fulfill as fulfill,
+    on_flow_loop as on_flow_loop,
     recorded_invoke as recorded_invoke,
     replay_ctx as replay_ctx,
     subtask_requests as subtask_requests,

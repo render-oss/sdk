@@ -20,6 +20,7 @@ from render.workflows._models.task import DeterminismKind
 from render.workflows._models.wait import FinishedStep, WaitResult
 from render.workflows.client import UDSClient
 from render.workflows.durable_context import DurableFlowContext, FlowSuspended
+from render.workflows.tests.flow_loop_harness import on_flow_loop
 from render.workflows.tests.test_flow import encoded, flow_input, replay_ctx
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -68,7 +69,7 @@ def signal_requests(client) -> list[dict[str, Any]]:
     return [c.args[0].to_dict() for c in client.step_signal.call_args_list]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_wait_for_signal_records_the_step_and_returns_the_payload(ctx, client):
     client.wait.return_value = signalled(0, [{"approved": True}])
 
@@ -80,14 +81,14 @@ async def test_wait_for_signal_records_the_step_and_returns_the_payload(ctx, cli
     client.wait.assert_called_once_with([StepKey(seq=0)], 1)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_signal_without_a_payload_returns_none(ctx, client):
     client.wait.return_value = signalled(0)
 
     assert await ctx.wait_for_signal("approval") is None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_unsent_signal_suspends_the_attempt(ctx, client):
     client.wait.return_value = WaitResult(action="suspending")
 
@@ -95,7 +96,7 @@ async def test_an_unsent_signal_suspends_the_attempt(ctx, client):
         await ctx.wait_for_signal("approval")
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_returns_a_received_signal_without_recording_or_waiting(client):
     ctx = replay_ctx(client, [recorded_signal(0, done=True, output=["yes"])])
 
@@ -104,7 +105,7 @@ async def test_replay_returns_a_received_signal_without_recording_or_waiting(cli
     client.wait.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_waits_on_an_open_signal_without_recording_it_again(client):
     client.wait.return_value = signalled(0, ["yes"])
     ctx = replay_ctx(client, [recorded_signal(0)])
@@ -132,7 +133,7 @@ async def test_replay_waits_on_an_open_signal_without_recording_it_again(client)
     ],
     ids=["received-channel", "open-channel", "type"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_diverging_signal_is_a_determinism_error(client, recorded, kind):
     ctx = replay_ctx(client, [recorded])
 
@@ -155,7 +156,7 @@ async def test_a_diverging_signal_is_a_determinism_error(client, recorded, kind)
         (42, TypeError),
     ],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_invalid_channel_is_rejected_before_recording(
     ctx, client, channel, error
 ):
@@ -165,7 +166,7 @@ async def test_an_invalid_channel_is_rejected_before_recording(
     assert ctx._next_seq == 0
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_payload_not_in_a_one_item_list_fails_the_run(ctx, client):
     client.wait.return_value = signalled(0, ["a", "b"])
 
@@ -181,7 +182,7 @@ async def test_a_payload_not_in_a_one_item_list_fails_the_run(ctx, client):
     ],
     ids=["cancelled", "rejected"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_rejected_signal_stops_the_attempt(ctx, client, json_body, error):
     client.step_signal.side_effect = ClientError(
         "signal failed",

@@ -11,6 +11,7 @@ from render.workflows._models.wait import FinishedStep, WaitResult
 from render.workflows._utils import serializers
 from render.workflows.client import UDSClient
 from render.workflows.durable_context import FlowSuspended
+from render.workflows.tests.flow_loop_harness import on_flow_loop, waits
 from render.workflows.tests.test_flow import recorded_sleep, replay_ctx
 from render.workflows.tests.test_flow_invoke import T0, charge, recorded_invoke
 
@@ -25,12 +26,6 @@ def finish_targets(targets, batch):
     )
 
 
-def waits(client) -> list[tuple[list[int], int]]:
-    return [
-        ([key.seq for key in c.args[0]], c.args[1]) for c in client.wait.call_args_list
-    ]
-
-
 @pytest.fixture
 def client(mocker):
     mock = mocker.create_autospec(UDSClient, spec_set=True)
@@ -41,7 +36,7 @@ def client(mocker):
     return mock
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_each_wait_sends_the_next_batch_number(client):
     ctx = replay_ctx(client, [])
 
@@ -74,7 +69,7 @@ def test_a_retried_wait_sends_the_same_batch_number(mocker, tmp_path):
     assert [body["completion_batch"] for body in bodies] == [7, 7]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_stamped_replay_sends_no_wait_until_history_runs_out(client):
     ctx = replay_ctx(
         client,
@@ -97,7 +92,7 @@ async def test_a_stamped_replay_sends_no_wait_until_history_runs_out(client):
     ]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_batch_numbers_continue_from_the_highest_recorded_batch(client):
     # One recorded batch numbered 5, so counting batches would give 2.
     ctx = replay_ctx(client, [recorded_sleep(0, 60_000, batch=5)])
@@ -108,7 +103,7 @@ async def test_batch_numbers_continue_from_the_highest_recorded_batch(client):
     assert waits(client) == [([1], 6)]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_replay_settles_unstamped_steps_at_their_call(client):
     ctx = replay_ctx(
         client,
@@ -125,7 +120,7 @@ async def test_a_replay_settles_unstamped_steps_at_their_call(client):
     assert waits(client) == [([2], 1)]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_run_that_spans_the_deploy_replays_both_kinds_of_step(client):
     ctx = replay_ctx(
         client,
@@ -146,7 +141,7 @@ async def test_a_run_that_spans_the_deploy_replays_both_kinds_of_step(client):
     assert waits(client) == [([4], 3)]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_replay_waits_on_an_open_step_after_the_recorded_batches(client):
     ctx = replay_ctx(
         client,
@@ -181,7 +176,7 @@ async def test_a_replay_waits_on_an_open_step_after_the_recorded_batches(client)
     ],
     ids=["out-of-order", "shared-batch", "open-before-batch"],
 )
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_batch_that_doesnt_name_the_awaited_step_is_a_determinism_error(
     client, steps
 ):
@@ -194,7 +189,7 @@ async def test_a_batch_that_doesnt_name_the_awaited_step_is_a_determinism_error(
     client.wait.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_suspending_wait_doesnt_use_a_batch_number(client):
     client.wait.side_effect = None
     client.wait.return_value = WaitResult(action="suspending")
@@ -213,7 +208,7 @@ async def test_a_suspending_wait_doesnt_use_a_batch_number(client):
     assert waits(client) == [([1], 2), ([1], 2)]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_served_batch_settles_every_step_it_completed(client):
     # The one-call guard stops a flow holding two steps at once, so this
     # starts them through the internals, releasing the slot after each, to

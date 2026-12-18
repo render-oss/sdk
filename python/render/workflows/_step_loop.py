@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import functools
 import inspect
 import logging
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -30,9 +29,13 @@ class _StepLoop:
     every async step, so a client bound to the loop, such as an
     ``httpx.AsyncClient``, works in each of them.
 
-    Steps run here, not on the flow's event loop, so the flow's loop never
-    runs user step code. The thread runs one call at a time, and the loop
-    runs on it only while an async step runs.
+    Steps run here, not on the flow's event loop (``_FlowLoop``), because
+    that loop has no selector, timers or threads, so it can't run a step that
+    does I/O. A sync step that blocks here doesn't block the flow's driver,
+    which keeps watching for a cancel while the step runs.
+
+    The thread runs one call at a time, and the loop runs on it only while an
+    async step runs.
     """
 
     def __init__(self) -> None:
@@ -42,17 +45,22 @@ class _StepLoop:
         self._cancelled = False
         self._closed = False
 
-    async def call(self, fn: Callable[..., T], /, *args: Any) -> T:
-        """Run fn on the step thread, with the caller's context variables,
-        and wait for it without blocking the caller's event loop."""
+    def submit(self, fn: Callable[..., T], /, *args: Any) -> Future[T]:
+        """Runs fn with the caller's context variables. Returns at once:
+        nothing waits on the returned Future, so fn hands off its own
+        result."""
         if self._closed:
             raise RuntimeError("the flow attempt's step loop is closed")
         if self._thread is None:
             self._thread = ThreadPoolExecutor(
                 max_workers=1, thread_name_prefix="render-flow-steps"
             )
-        run = functools.partial(contextvars.copy_context().run, fn, *args)
-        return await asyncio.get_running_loop().run_in_executor(self._thread, run)
+        context = contextvars.copy_context()
+
+        def call() -> T:
+            return context.run(fn, *args)
+
+        return self._thread.submit(call)
 
     def run(self, awaitable: Awaitable[Any], step_name: str) -> Any:
         """Block until the step's awaitable finishes on the loop, with the

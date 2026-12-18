@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 from datetime import datetime, timedelta, timezone
@@ -27,6 +26,7 @@ from render.workflows._models.wait import FinishedStep, WaitResult
 from render.workflows.app import Workflows
 from render.workflows.client import UDSClient
 from render.workflows.durable_context import DurableFlowContext, FlowSuspended
+from render.workflows.tests.flow_loop_harness import on_flow_loop
 from render.workflows.tests.test_flow import encoded, flow_input, replay_ctx
 
 T0 = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
@@ -95,7 +95,7 @@ def subtask_requests(client) -> list[dict[str, Any]]:
     return [call.args[0].to_dict() for call in client.run_flow_subtask.call_args_list]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_invoke_starts_the_task_by_step_key_and_waits_on_it(client):
     client.wait.return_value = finished(0, output=["paid"])
     ctx = DurableFlowContext(client, flow_input())
@@ -110,7 +110,7 @@ async def test_invoke_starts_the_task_by_step_key_and_waits_on_it(client):
     assert waits(client) == [[0]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_the_flow_waits_for_an_invoked_task_before_its_next_step(client):
     order: list[str] = []
 
@@ -128,7 +128,7 @@ async def test_the_flow_waits_for_an_invoked_task_before_its_next_step(client):
     assert order == ["wait", "step"]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_open_task_suspends_the_attempt(client):
     client.wait.return_value = WaitResult(action="suspending")
     ctx = DurableFlowContext(client, flow_input())
@@ -138,7 +138,7 @@ async def test_an_open_task_suspends_the_attempt(client):
     assert waits(client) == [[0]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_returns_a_finished_task_without_starting_or_waiting(client):
     ctx = replay_ctx(client, [recorded_invoke(0, ["o-1"], done_at=T0, output=["paid"])])
 
@@ -147,7 +147,7 @@ async def test_replay_returns_a_finished_task_without_starting_or_waiting(client
     client.wait.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_waits_on_a_running_task_by_its_step_key(client):
     client.wait.return_value = finished(0, output=["paid"])
     ctx = replay_ctx(client, [recorded_invoke(0, ["o-1"])])
@@ -157,7 +157,7 @@ async def test_replay_waits_on_a_running_task_by_its_step_key(client):
     assert waits(client) == [[0]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_starts_a_step_history_doesnt_have(client):
     client.wait.return_value = finished(1, output=["b"])
     ctx = replay_ctx(client, [recorded_invoke(0, ["a"], done_at=T0, output=["a"])])
@@ -167,7 +167,7 @@ async def test_replay_starts_a_step_history_doesnt_have(client):
     assert [r["step_key"]["seq"] for r in subtask_requests(client)] == [1]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_failed_task_raises_the_same_catchable_error_live_and_on_replay(client):
     error = WireStepError(name="TaskError", message="card declined")
     client.wait.return_value = finished(0, error=error)
@@ -197,7 +197,7 @@ async def test_a_failed_task_raises_the_same_catchable_error_live_and_on_replay(
     assert ctx.run_failure is None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize(
     "recorded, kind",
     [
@@ -239,10 +239,10 @@ def test_an_output_not_in_a_one_item_list_fails_the_run_even_if_caught(
         pytest.raises(TerminalFlowError, match=r"ctx.invoke\(charge\): unexpected"),
         ctx,
     ):
-        assert asyncio.run(flow()) == "swallowed"
+        assert ctx._run(flow()) == "swallowed"
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_invoking_inside_a_step_fails_the_run(client):
     ctx = DurableFlowContext(client, flow_input())
 
@@ -251,7 +251,7 @@ async def test_invoking_inside_a_step_fails_the_run(client):
     client.run_flow_subtask.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_unencodable_arguments_fail_the_run_without_starting(client):
     ctx = DurableFlowContext(client, flow_input())
 
@@ -261,7 +261,7 @@ async def test_unencodable_arguments_fail_the_run_without_starting(client):
     client.run_flow_subtask.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_keyword_arguments_are_rejected(client):
     ctx = DurableFlowContext(client, flow_input())
 
@@ -269,7 +269,7 @@ async def test_keyword_arguments_are_rejected(client):
         await ctx.invoke(charge, order_id="o-1")
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize(
     "json_body, error",
     [
@@ -290,7 +290,7 @@ async def test_a_rejected_start_stops_the_attempt(client, json_body, error):
     assert isinstance(ctx.run_failure, error)
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_invoke_starts_the_task_before_the_flow_awaits_it(client):
     client.wait.return_value = finished(0, output=["paid"])
     ctx = DurableFlowContext(client, flow_input())
@@ -303,7 +303,7 @@ async def test_invoke_starts_the_task_before_the_flow_awaits_it(client):
     assert waits(client) == [[0]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
 async def test_a_ctx_call_after_an_unawaited_invoke_fails_the_run(client):
     ctx = DurableFlowContext(client, flow_input())
@@ -316,7 +316,8 @@ async def test_a_ctx_call_after_an_unawaited_invoke_fails_the_run(client):
 
 
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")
-def test_a_flow_that_returns_before_awaiting_an_invoke_fails_the_run(client):
+@on_flow_loop
+async def test_a_flow_that_returns_before_awaiting_an_invoke_fails_the_run(client):
     ctx = DurableFlowContext(client, flow_input())
 
     with (
@@ -330,7 +331,7 @@ def test_a_flow_that_returns_before_awaiting_an_invoke_fails_the_run(client):
 # Child flows
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_invoke_starts_a_child_flow_like_a_task(client):
     client.wait.return_value = finished(0, output=["shipped"])
     ctx = DurableFlowContext(client, flow_input())
@@ -344,7 +345,7 @@ async def test_invoke_starts_a_child_flow_like_a_task(client):
     assert waits(client) == [[0]]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_returns_a_finished_child_flow_without_starting_it(client):
     recorded = recorded_invoke(
         0, ["o-1"], done_at=T0, output=["shipped"], task_name="fulfill"
@@ -356,7 +357,7 @@ async def test_replay_returns_a_finished_child_flow_without_starting_it(client):
     client.wait.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_replay_of_a_child_flow_matches_on_its_name(client):
     ctx = replay_ctx(client, [recorded_invoke(0, ["o-1"], done_at=T0, output=["x"])])
 
@@ -367,7 +368,7 @@ async def test_replay_of_a_child_flow_matches_on_its_name(client):
     client.run_flow_subtask.assert_not_called()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 @pytest.mark.parametrize(
     "error",
     [

@@ -331,9 +331,13 @@ Rules for flow code:
 - **Await each `ctx` call before making the next.** A flow runs one `ctx` call
   at a time. A `ctx` call made while another is open, such as from
   `asyncio.gather`, `asyncio.TaskGroup` or `asyncio.create_task`, fails the run.
-- **Await only `ctx` calls.** Awaiting anything else in flow code, such as
-  `asyncio.sleep` or an HTTP client, isn't supported: it isn't recorded, so a
-  replay can't repeat it. Do that work inside a step.
+- **Await only `ctx` calls.** Flow code runs on an event loop with no timers,
+  threads or sockets, because none of them is recorded and a replay couldn't
+  repeat them. `asyncio.sleep` with a delay, `asyncio.timeout`,
+  `asyncio.to_thread` and async network clients fail the run, even if the flow
+  catches the error. Use `ctx.sleep` to wait, and do other work inside a step.
+  `asyncio.sleep(0)` works. A flow that awaits something no `ctx` call settles,
+  such as an `asyncio.Event` nothing sets, fails the run.
 - **Steps make no `ctx` calls.** They can be sync or async functions. A step's
   arguments and result are recorded as JSON.
 - **Set retries on steps, not flows.** Flows take no retry policy: they replay
@@ -341,6 +345,33 @@ Rules for flow code:
 - **If a step fails for good, the run fails**, even if the flow catches the
   error. Raise `TerminalFlowError` from a step to fail it without retrying.
 - **Don't pass secrets through step inputs or outputs.** Render stores them.
+
+To await I/O from a flow, such as an HTTP request or a database query, move
+the call into a step. The step can await anything, because it runs on an
+ordinary event loop:
+
+```python
+# Fails the run: the flow loop can't open a socket.
+@app.flow
+async def ship(ctx: FlowContext, order_id: str) -> str:
+    async with httpx.AsyncClient() as http:
+        order = (await http.get(f"https://api.example.com/orders/{order_id}")).json()
+    ...
+
+
+# Works: the request runs in a step, and a replay reuses its recorded result.
+async def fetch_order(order_id: str) -> dict:
+    async with httpx.AsyncClient() as http:
+        response = await http.get(f"https://api.example.com/orders/{order_id}")
+        response.raise_for_status()
+        return response.json()
+
+
+@app.flow
+async def ship(ctx: FlowContext, order_id: str) -> str:
+    order = await ctx.step("fetch", fetch_order, order_id)
+    ...
+```
 
 Flows written for v1.13.0 were sync functions. Make each one `async def` and
 put `await` before each `ctx` call; registering a sync flow raises an error
@@ -383,10 +414,11 @@ Rules for sleeping:
 - **Sleep for the same duration on every replay.** The duration is part of the
   replay check, so a duration computed from the clock outside a step fails the
   run when it wakes. Read the clock inside a step.
-- **Let the suspend propagate.** `ctx` calls raise `FlowSuspended` when the
-  attempt suspends. It's a `BaseException`, so
-  `except Exception` doesn't catch it, and if the flow catches it anyway, the
-  next `ctx` call raises it again and the attempt still suspends.
+- **Let the suspend propagate.** When the attempt suspends, the `ctx` call the
+  flow is waiting on raises `asyncio.CancelledError`, so `finally` blocks run,
+  and the attempt ends with `FlowSuspended`. If the flow catches the
+  cancellation, its next `ctx` call raises again and the attempt still
+  suspends.
 
 #### Invoking tasks and flows
 

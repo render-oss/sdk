@@ -64,6 +64,7 @@ from render.workflows.tests.test_flow import (
     mock_client as mock_client,
     must_not_run as must_not_run,
     no_zstd as no_zstd,
+    on_flow_loop as on_flow_loop,
     out_of_retries as out_of_retries,
     parse_payload as parse_payload,
     parse_time as parse_time,

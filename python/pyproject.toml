@@ -43,6 +43,7 @@ dev = [
   "pytest-cov>=4.0,<5",
   "pytest-asyncio>=0.21.0,<0.22",
   "pytest-mock>=3.10.0,<4",
+  "pytest-timeout>=2.3,<3",
   "mypy>=1.18.2,<2",
   "tox>=4.0,<5",
   "types-python-dateutil>=2.9,<3",
@@ -91,6 +92,9 @@ markers = [
   "sandbox_e2e: e2e tests needing a sandbox runner (renderd) fleet; routed to their own CI job so they report separately",
 ]
 addopts = "-m 'not e2e'"
+# A hung test fails with its stack instead of stalling CI. e2e tests set
+# their own with @pytest.mark.timeout where they need longer.
+timeout = 60
 
 [tool.ruff]
 line-length = 88

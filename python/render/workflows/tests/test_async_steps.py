@@ -23,6 +23,7 @@ from render.workflows.durable_context import (
 )
 from render.workflows.executor import TaskExecutor
 from render.workflows.task import Retry
+from render.workflows.tests.flow_loop_harness import on_flow_loop, run_on_flow_loop
 from render.workflows.tests.test_flow import (
     decode,
     flow_input,
@@ -57,7 +58,7 @@ async def execute(app, mock_client):
     )
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_async_step_returns_its_awaited_result(ctx, mock_client):
     async def charge(order_id: str, total: int) -> dict:
         await asyncio.sleep(0)
@@ -79,7 +80,7 @@ async def test_an_async_step_returns_its_awaited_result(ctx, mock_client):
     }
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_async_steps_share_one_loop_that_the_attempt_closes(mock_client):
     # A stand-in for a connection pool: a future works only on the loop that
     # created it.
@@ -112,7 +113,7 @@ def attempt_seconds(mock_client, step) -> float:
             await ctx.step("step", step)
         took.append(time.monotonic() - started)
 
-    thread = threading.Thread(target=asyncio.run, args=(attempt(),), daemon=True)
+    thread = threading.Thread(target=run_on_flow_loop, args=(attempt(),), daemon=True)
     thread.start()
     thread.join(10)
     assert took, "the attempt didn't end"
@@ -160,7 +161,7 @@ def test_a_timed_out_thread_doesnt_hold_the_attempt(mock_client, monkeypatch):
         release.set()
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_async_step_sees_its_step_context(ctx, sleeps):
     seen = []
 
@@ -177,7 +178,7 @@ async def test_an_async_step_sees_its_step_context(ctx, sleeps):
     assert _current_step_context() is None
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_an_async_step_retries_then_fails_like_a_sync_step(
     ctx, mock_client, sleeps
 ):
@@ -203,7 +204,7 @@ async def test_an_async_step_retries_then_fails_like_a_sync_step(
     assert sleeps.call_count == 2
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_step_that_cancels_itself_fails_and_retries(ctx, mock_client, sleeps):
     calls = 0
 
@@ -243,7 +244,7 @@ def test_sys_exit_in_an_async_step_reaches_the_flow(mock_client):
         except BaseException as e:
             raised.append(e)
 
-    flow = threading.Thread(target=asyncio.run, args=(run_flow(),), daemon=True)
+    flow = threading.Thread(target=run_on_flow_loop, args=(run_flow(),), daemon=True)
     flow.start()
     flow.join(5)
 
@@ -252,7 +253,7 @@ def test_sys_exit_in_an_async_step_reaches_the_flow(mock_client):
     assert raised[0].code == 3
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_ctx_call_inside_an_async_step_fails_the_run(mock_client):
     async def nested() -> None:
         await attempt.step("inner", lambda: None)
@@ -269,7 +270,7 @@ async def test_a_ctx_call_inside_an_async_step_fails_the_run(mock_client):
     assert [w["kind"] for w in requests(mock_client)] == ["start"]
 
 
-@pytest.mark.asyncio
+@on_flow_loop
 async def test_a_task_the_step_leaves_running_is_cancelled_and_logged(ctx, caplog):
     async def fan_out() -> list[int]:
         async def square(x: int) -> int:
@@ -366,7 +367,9 @@ async def test_a_ctx_call_made_while_another_is_open_fails_the_run(mock_client, 
     ):
         await execute(app, mock_client)
 
-    assert step_seqs(mock_client) == {0}
+    # The second call never starts. The first may not either: the attempt
+    # stops at the end of the turn the run failed in.
+    assert step_seqs(mock_client) <= {0}
     callback = mock_client.post_callback.await_args.args[0]
     assert callback.status == Status.ERROR
 

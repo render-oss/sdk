@@ -6,8 +6,7 @@ import asyncio
 import inspect
 import re
 import time
-from collections import deque
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Coroutine, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -24,10 +23,11 @@ from render.client.errors import (
     TerminalFlowError,
 )
 from render.workflows import _determinism
+from render.workflows._batch_driver import _BatchDriver, _seqs
+from render.workflows._flow_loop import _FlowLoop
 from render.workflows._models.history import History
 from render.workflows._models.step import StepKey, StepRecord, StepResult, StepType
 from render.workflows._models.task import DeterminismDetails, DeterminismKind
-from render.workflows._models.wait import FinishedStep
 from render.workflows._models.wire import UNSET, Unset
 from render.workflows._step_loop import _StepLoop
 from render.workflows._utils import clock, serializers
@@ -43,7 +43,7 @@ from render.workflows._utils.step_journal import (
 )
 from render.workflows.context import FlowContext, FlowRunMetadata
 from render.workflows.flow import FlowDefinition
-from render.workflows.step_future import StepFuture, StepFutureOutcome
+from render.workflows.step_future import StepFuture
 from render.workflows.task import Retry, TaskDefinition
 
 if TYPE_CHECKING:
@@ -57,6 +57,14 @@ T = TypeVar("T")
 
 # The channel names renderd and the REST signal call accept.
 _SIGNAL_CHANNEL_RE = re.compile(r"[A-Za-z0-9 ._-]{1,128}")
+
+
+_OUTSIDE_DRIVER = (
+    "ctx calls run only on the flow loop the workflow runtime runs the flow "
+    "on. This flow is running on {loop}, for example from asyncio.run or "
+    "pytest-asyncio, where a ctx call would wait forever. Run flows through "
+    "the workflow runtime"
+)
 
 
 class _ConcurrentStepError(TerminalFlowError):
@@ -118,17 +126,6 @@ class DurableFlowContext(FlowContext):
     allocation until the step returns or raises."""
     _entered: bool = False
     """Whether the context has run its attempt. A context runs one attempt."""
-    _cancelled: bool = False
-    _next_batch: int
-    """Batch number for the next live /wait. Starts past the highest batch
-    recorded in history, so stamped batch numbers keep rising across the
-    run's attempts."""
-    _recorded_batches: deque[tuple[int, tuple[StepKey, ...]]]
-    """Recorded /wait batches that replay hasn't served yet. Holds keys only,
-    so truncating history still frees the steps' payloads."""
-    _held: dict[StepKey, tuple[StepFuture[Any], StepRecord]]
-    """Called steps whose recorded batch replay hasn't served yet, with the
-    future each one settles."""
 
     def __init__(self, client: UDSClient, input_response: InputResponse) -> None:
         task_run_id = input_response.task_run_id
@@ -154,11 +151,6 @@ class DurableFlowContext(FlowContext):
         )
         self._failure = RunFailure()
         history = _replay_history(input_response)
-        self._recorded_batches = _completion_batches(history)
-        self._next_batch = (
-            self._recorded_batches[-1][0] + 1 if self._recorded_batches else 1
-        )
-        self._held = {}
         self._journal = StepJournal(
             client,
             history,
@@ -166,6 +158,9 @@ class DurableFlowContext(FlowContext):
             failure=self._failure,
         )
         self._step_loop = _StepLoop()
+        self._driver = _BatchDriver(
+            self._journal, self._failure, history, self._step_loop
+        )
 
     def __enter__(self) -> DurableFlowContext:
         # A reused context would replay from its last seq, and could carry a
@@ -214,19 +209,35 @@ class DurableFlowContext(FlowContext):
         """Stop the attempt: cancel the async step running now, if any, and
         fail the flow's next ctx call or step attempt with CancelledError.
         Safe to call from any thread."""
-        self._cancelled = True
-        self._step_loop.cancel()
+        self._driver.cancel()
 
     def _raise_if_cancelled(self) -> None:
         # A BaseException, so `except Exception` in the flow doesn't catch it
         # and no step records it.
-        if self._cancelled:
+        if self._driver.stopping:
             raise asyncio.CancelledError()
 
     def _validate_completion(self) -> None:
         """A successful flow must have consumed every recorded step."""
         recorded = self._journal.unconsumed_step(self._next_seq)
         if recorded is None:
+            unserved = self._driver.first_unserved_batch()
+            if unserved is not None:
+                # Every step was called, but the flow never blocked on one
+                # that a /wait in the recorded run completed.
+                batch, step_keys = unserved
+                raise self._failure.stop(
+                    DeterminismError(
+                        DeterminismDetails(
+                            step_key=step_keys[0],
+                            kind=DeterminismKind.TYPE,
+                            expected=f"a wait on step "
+                            f"{_seqs(step_keys)}, which wait batch {batch} "
+                            f"completed",
+                            actual="flow completion before that wait",
+                        )
+                    )
+                )
             return
         # A signal step's name is its channel.
         name = (
@@ -245,6 +256,11 @@ class DurableFlowContext(FlowContext):
                 )
             )
         )
+
+    def _run(self, flow: Coroutine[Any, Any, T]) -> T:
+        """Call inside the context, whose __exit__ then checks the run against
+        its history."""
+        return self._driver.run(flow)
 
     def invoke(self, task: Any, *args: Any, **kwargs: Any) -> Awaitable[Any]:
         # A flow target runs as a child flow run, through the same invoked
@@ -296,7 +312,7 @@ class DurableFlowContext(FlowContext):
             # An open step already started its task, so a replay waits on it
             # by its step key and starts nothing.
             if recorded_step.completed_at is not None:
-                self._settle_or_hold(future, recorded_step)
+                self._driver.settle_or_hold(future, recorded_step)
             return future
 
     async def sleep(self, duration: timedelta | str) -> None:
@@ -318,7 +334,7 @@ class DurableFlowContext(FlowContext):
                 if divergence is not None:
                     raise self._failure.stop(DeterminismError(divergence))
                 if recorded_step.completed_at is not None:
-                    self._settle_or_hold(future, recorded_step)
+                    self._driver.settle_or_hold(future, recorded_step)
                     return future
             # The sleep finishes only through /wait.
             self._journal.sleep(step_ctx, duration_ms)
@@ -358,43 +374,17 @@ class DurableFlowContext(FlowContext):
             # Like an invoke: an open signal step is already registered, so a
             # replay only waits on it by its step key.
             if recorded_step.completed_at is not None:
-                self._settle_or_hold(future, recorded_step)
+                self._driver.settle_or_hold(future, recorded_step)
             return future
-
-    def _settle_or_hold(
-        self, future: StepFuture[Any], recorded_step: StepRecord
-    ) -> None:
-        """Defer a step a /wait completed until its batch is served, so replay
-        settles steps in the order the first run did."""
-        if recorded_step.completion_batch is None:
-            future._settle(self._outcome(future, recorded_step))
-        else:
-            self._held[future._step_key] = (future, recorded_step)
 
     async def _wait_for(self, future: StepFuture[T]) -> T:
         """Wait until the future's step finishes and return or raise its
-        outcome, or stop the attempt when renderd suspends it. Releases the
-        one-call-at-a-time slot either way. One /wait is enough: a "proceed"
-        answer finishes at least one target, and the future's step is the only
-        target. _settled raises if it didn't."""
+        outcome. Releases the one-call-at-a-time slot either way."""
         try:
             # Lets the flow's other tasks run while this call holds the
             # slot, the same as ctx.step does.
             await asyncio.sleep(0)
-            while not future.done() and self._recorded_batches:
-                self._serve_recorded_batch(future)
-            if not future.done():
-                # Sent from the step thread, so the flow's loop stays free
-                # while renderd holds the request open.
-                result = await self._step_loop.call(
-                    self._journal.wait, [future._step_key], self._next_batch
-                )
-                if result.action == "suspending":
-                    raise self._failure.stop(FlowSuspended())
-                self._next_batch += 1
-                for finished in result.finished:
-                    if finished.step_key.seq == future._step_key.seq:
-                        future._settle(self._outcome(future, finished))
+            await self._driver.await_settled(future)
             outcome = future._settled()
             if outcome.error is not None:
                 # Built here, like a replayed step's error, so it carries
@@ -417,65 +407,6 @@ class DurableFlowContext(FlowContext):
                 and self._open_step.step_key == future._step_key
             ):
                 self._open_step = None
-
-    def _serve_recorded_batch(self, future: StepFuture[Any]) -> None:
-        """Settle every step the lowest recorded batch completed. Each must
-        be a step this replay has called and is holding, or replay has
-        diverged from the run that recorded the batch."""
-        batch, step_keys = self._recorded_batches.popleft()
-        for key in step_keys:
-            if key not in self._held:
-                completed = ", ".join(str(k.seq) for k in step_keys)
-                raise self._failure.stop(
-                    DeterminismError(
-                        DeterminismDetails(
-                            step_key=key,
-                            kind=DeterminismKind.TYPE,
-                            expected=f"a wait on step {completed}, which "
-                            f"wait batch {batch} completed",
-                            actual=f"a wait on step {future._step_key.seq} "
-                            f"({future._label}) before step {key.seq} was "
-                            f"called",
-                        )
-                    )
-                )
-        for key in step_keys:
-            held_future, recorded_step = self._held.pop(key)
-            held_future._settle(self._outcome(held_future, recorded_step))
-
-    def _outcome(
-        self, future: StepFuture[Any], finished: StepRecord | FinishedStep
-    ) -> StepFutureOutcome[Any]:
-        """A finished step's outcome, as step history records it. Keeps the
-        wire error, like a replayed step's record does."""
-        if finished.error is not None:
-            return StepFutureOutcome(error=finished.error)
-        match future._kind:
-            case StepType.INVOKED:
-                call = "invoke"
-            case StepType.SIGNAL:
-                # A signal's payload is encoded like a task result.
-                call = "wait_for_signal"
-            case StepType.SLEEP:
-                # A sleep has no output.
-                return StepFutureOutcome()
-            case _:
-                # An SDK bug: only invoke, sleep and signal wait through a
-                # StepFuture.
-                raise self._failure.stop(
-                    TerminalFlowError(
-                        f"step {future._step_key.seq} has unhandled kind "
-                        f"{future._kind.value!r}"
-                    )
-                )
-        try:
-            return StepFutureOutcome(value=_child_output(finished.output))
-        except RenderError as e:
-            # A broken result contract, not the task's failure: the flow
-            # can't catch it, and a retry would replay the same output.
-            raise self._failure.stop(
-                TerminalFlowError(f"ctx.{call}({future._label}): {e}")
-            ) from e
 
     async def step(self, name: Any, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
         if not isinstance(name, str):
@@ -504,10 +435,24 @@ class DurableFlowContext(FlowContext):
             # so a call they make overlaps it and fails the run. Without it,
             # Python 3.14 can finish a fast step before they get a turn.
             await asyncio.sleep(0)
+            if recorded_step is not None and recorded_step.completed_at is not None:
+                # A finished step settles at its call, from its record, so it
+                # runs nothing and doesn't block.
+                return self._settled_step(step_ctx, recorded_step, fn, args)
             # The flow resumes once the step settles.
-            return await self._step_loop.call(
-                self._settled_step, step_ctx, recorded_step, fn, args
-            )
+            return await self._run_inline(step_ctx, recorded_step, fn, args)
+
+    async def _run_inline(
+        self,
+        step_ctx: StepContext,
+        recorded_step: StepRecord | None,
+        fn: Callable[..., Any],
+        args: tuple[Any, ...],
+    ) -> Any:
+        return await self._driver.run_inline(
+            step_ctx.step_key.seq,
+            lambda: self._settled_step(step_ctx, recorded_step, fn, args),
+        )
 
     def _settled_step(
         self,
@@ -581,8 +526,9 @@ class DurableFlowContext(FlowContext):
 
     def _guard_step(self) -> None:
         """Stop a ctx call that can't start a step: one made from inside a
-        step, one made while another is open, or one after the attempt
-        stopped. start_step runs it, so no ctx call can skip it."""
+        step, one made off the flow loop, one made while another is open, or
+        one after the attempt stopped. start_step runs it, so no ctx call can
+        skip it."""
         self._raise_if_cancelled()
         self._failure.raise_if_set()
         # Either fails the run, even if the flow or an enclosing step
@@ -595,6 +541,15 @@ class DurableFlowContext(FlowContext):
                     f"{outer_step.name!r} made a ctx call from its function. "
                     f"Make ctx calls from the flow function instead."
                 )
+            )
+        try:
+            loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if not isinstance(loop, _FlowLoop):
+            where = "no event loop" if loop is None else type(loop).__name__
+            raise self._failure.stop(
+                TerminalFlowError(_OUTSIDE_DRIVER.format(loop=where))
             )
         if self._open_step is not None:
             raise self._failure.stop(
@@ -813,16 +768,6 @@ def _replay_history(input_response: InputResponse) -> History:
     return input_response.history
 
 
-def _completion_batches(
-    history: History,
-) -> deque[tuple[int, tuple[StepKey, ...]]]:
-    by_batch: dict[int, list[StepKey]] = {}
-    for step in history.steps:
-        if step.completed_at is not None and step.completion_batch is not None:
-            by_batch.setdefault(step.completion_batch, []).append(step.step_key)
-    return deque((batch, tuple(by_batch[batch])) for batch in sorted(by_batch))
-
-
 def _step_retry(kwargs: dict[str, Any]) -> Retry | None:
     """The step's retry policy, from ctx.step's keyword arguments."""
     retry = kwargs.pop("retry", None)
@@ -876,12 +821,6 @@ def _decoded_output(recorded_step: StepRecord) -> Any:
 
 def _optional_id(run_id: str | Unset) -> str | None:
     return None if isinstance(run_id, Unset) or not run_id else run_id
-
-
-def _child_output(output: str | None) -> Any:
-    if not output:
-        return None
-    return serializers.task_result(serializers.decode(output))
 
 
 def _decoded_args(encoded: str) -> list[Any]:

@@ -64,6 +64,8 @@ jobs:
 
   test:
     name: Test Python ${{ matrix.python-version }}
+    # Backstop for a hang pytest-timeout can't interrupt.
+    timeout-minutes: 5
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest

@@ -11,6 +11,7 @@ from render.workflows.tests.test_completion_batches import (
     charge as charge,
     client as client,
     finish_targets as finish_targets,
+    on_flow_loop as on_flow_loop,
     recorded_invoke as recorded_invoke,
     recorded_sleep as recorded_sleep,
     replay_ctx as replay_ctx,
