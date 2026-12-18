@@ -32,6 +32,7 @@ from render.workflows._models.step import (
     StepCompleteResponse,
     StepKey,
     StepOutcome,
+    StepRecord,
     StepResult,
     StepSuccess,
     StepType,
@@ -44,7 +45,7 @@ from render.workflows._models.task import (
     TaskErrorReason,
 )
 from render.workflows._models.wait import FinishedStep, WaitResult
-from render.workflows._models.wire import UNSET, parse_time
+from render.workflows._models.wire import UNSET, parse_time, zstd
 from render.workflows._utils import clock
 from render.workflows.app import Workflows
 from render.workflows.client import CallbackRequest, Status, UDSClient
@@ -254,6 +255,11 @@ def decode(value):
     return json.loads(base64.b64decode(value))
 
 
+def encode_zstd(data: bytes) -> str:
+    """The base64 of zstd-compressed bytes, as the wire carries them."""
+    return base64.b64encode(zstd().compress(data)).decode()
+
+
 def final_error(complete):
     """The StepError of a completion's final attempt."""
     return decode(complete["outcome"]["final_attempt"]["error"]["data"])
@@ -415,11 +421,41 @@ async def test_losing_failure_returns_the_recorded_output(ctx, mock_client):
     assert ctx.run_failure is None
 
 
-def test_step_complete_response_parses_the_recorded_outcome():
+@pytest.mark.parametrize("serializer", [None, 0])
+def test_a_missing_serializer_reads_as_json(serializer):
+    result = StepResult.from_dict(
+        {
+            "output": base64.b64encode(b'{"a": 1}').decode(),
+            "output_serializer": serializer,
+        }
+    )
+    record = StepRecord.from_dict(
+        recorded_step(
+            0,
+            "charge",
+            ["o-1"],
+            output={"a": 1},
+            input_serializer=serializer,
+            output_serializer=serializer,
+        )
+    )
+    assert result.output == '{"a": 1}'
+    assert (record.input_, record.output) == ('["o-1"]', '{"a": 1}')
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_step_complete_response_parses_the_recorded_outcome(compressed):
+    data = b'{"a": 1}'
+    outcome = {"output": base64.b64encode(data).decode()}
+    if compressed:
+        outcome = {
+            "output": encode_zstd(data),
+            "output_serializer": 2,
+        }
     response = StepCompleteResponse.from_dict(
         {
             "applied": False,
-            "outcome": {"output": base64.b64encode(b'{"a": 1}').decode()},
+            "outcome": outcome,
         }
     )
     assert response.outcome == StepResult(output='{"a": 1}')
@@ -1735,10 +1771,14 @@ def must_not_run(*args):
 
 
 @pytest.mark.asyncio
-async def test_finished_step_returns_its_recorded_output(mock_client):
-    ctx = replay_ctx(
-        mock_client, [recorded_step(0, "charge", ["o-1"], output={"id": 1})]
-    )
+@pytest.mark.parametrize("compressed", [False, True])
+async def test_finished_step_returns_its_recorded_output(mock_client, compressed):
+    step = recorded_step(0, "charge", ["o-1"], output={"id": 1})
+    if compressed:
+        for field in ("input", "output"):
+            step[field] = encode_zstd(base64.b64decode(step[field]))
+            step[f"{field}_serializer"] = 2
+    ctx = replay_ctx(mock_client, [step])
 
     def charge(order_id):
         must_not_run()

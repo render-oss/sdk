@@ -7,7 +7,14 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from render.workflows._models.wire import UNSET, Unset, Wire, parse_base64, parse_time
+from render.workflows._models.wire import (
+    UNSET,
+    Serializer,
+    Unset,
+    Wire,
+    parse_payload,
+    parse_time,
+)
 
 
 @dataclass
@@ -43,9 +50,13 @@ class StepKey(Wire):
 class StepStartRequest(Wire):
     step_key: StepKey
     task_name: str
-    # The base64 of the step's arguments, as a JSON array.
+    # The base64 of the encoded JSON array of arguments.
     input_: str | Unset = field(default=UNSET, metadata={"wire_name": "input"})
     started_at: str | Unset = UNSET
+    input_serializer: Serializer | Unset = UNSET
+    # The input's length in bytes before compression, which storage is billed
+    # on. Required with a compressed input.
+    input_size: int | Unset = UNSET
 
 
 @dataclass
@@ -84,8 +95,10 @@ class StepAttemptResponse(Wire):
 class Payload(Wire):
     # The base64 of the encoded value.
     data: str
-    # 1 is JSON, the only serializer.
-    serializer: int = 1
+    serializer: Serializer = Serializer.JSON
+    # The value's length in bytes before compression, which storage is billed
+    # on. Required for a compressed value; renderd can't read it from the data.
+    size: int | Unset = UNSET
 
 
 @dataclass
@@ -148,14 +161,14 @@ class StepCompleteRequest(Wire):
 class StepResult(Wire):
     """The outcome the SDK server already recorded for a step."""
 
-    # The step's JSON output, decoded from the wire's base64.
+    # The step's JSON output, decoded from the wire.
     output: str | None = None
     error: StepError | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> StepResult:
         return cls(
-            output=parse_base64(d["output"]) if d.get("output") else None,
+            output=parse_payload(d.get("output"), d.get("output_serializer")),
             error=StepError.from_dict(d["error"]) if d.get("error") else None,
         )
 
@@ -217,7 +230,7 @@ class StepRecord(Wire):
     workflow_attempt: int
     started_at: datetime
     task_name: str | None = None
-    # The step's JSON arguments and output, decoded from the wire's base64.
+    # The step's JSON arguments and output, decoded from the wire.
     input_: str | None = field(default=None, metadata={"wire_name": "input"})
     output: str | None = None
     error: StepError | None = None
@@ -237,8 +250,8 @@ class StepRecord(Wire):
             workflow_attempt=d["workflow_attempt"],
             started_at=parse_time(d["started_at"]),
             task_name=d.get("task_name"),
-            input_=parse_base64(d["input"]) if d.get("input") else None,
-            output=parse_base64(d["output"]) if d.get("output") else None,
+            input_=parse_payload(d.get("input"), d.get("input_serializer")),
+            output=parse_payload(d.get("output"), d.get("output_serializer")),
             error=StepError.from_dict(d["error"]) if d.get("error") else None,
             completed_at=(
                 parse_time(d["completed_at"]) if d.get("completed_at") else None

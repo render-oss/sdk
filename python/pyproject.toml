@@ -27,6 +27,7 @@ dependencies = [
   "websockets>=17.4,<18",
   # Runtime deps of the generated public_api client.
   "attrs>=23.2.0",
+  "backports-zstd>=1.0.0,<2; python_version < '3.14'",
   "python-dateutil>=2.8.2,<3",
 ]
 

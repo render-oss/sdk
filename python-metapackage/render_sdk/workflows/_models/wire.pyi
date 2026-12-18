@@ -2,6 +2,8 @@
 from render.workflows._models.wire import (
     Any as Any,
     Enum as Enum,
+    IntEnum as IntEnum,
+    Serializer as Serializer,
     UNSET as UNSET,
     Unset as Unset,
     Wire as Wire,
@@ -12,6 +14,7 @@ from render.workflows._models.wire import (
     fields as fields,
     is_dataclass as is_dataclass,
     isoparse as isoparse,
-    parse_base64 as parse_base64,
+    parse_payload as parse_payload,
     parse_time as parse_time,
+    zstd as zstd,
 )

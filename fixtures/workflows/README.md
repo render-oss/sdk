@@ -91,9 +91,10 @@ Every payload names its serializer. A payload is written as an object:
 { "serializer": "json", "value": [100] }
 ```
 
-`value` is the JSON document the payload carries. On the wire it is the base64
-of that document, encoded as JSON. `json` is the only serializer. As on the
-wire:
+`value` is the JSON document the payload carries. On the wire, `json` (1)
+is base64-encoded JSON and `json_zstd` (2) is base64-encoded zstd-compressed
+JSON. For a compressed history field, the harness sets the corresponding
+`input_serializer` or `output_serializer` tag to 2. As on the wire:
 
 - A step's `input` is the array of its arguments.
 - A step's `output`, and a callback's `output`, is a one-element array holding
@@ -198,8 +199,8 @@ lists matches.
   human-readable `expected` and `actual`.
 - `null` means the key must be absent (or `null`).
 - `"<any>"` matches any value, as long as the key is present.
-- A payload object matches a wire string whose base64 decodes to JSON equal to
-  its `value`. Object key order doesn't matter here.
+- A payload object matches a wire string that decodes with its serializer to
+  JSON equal to its `value`. Object key order doesn't matter here.
 - Nested objects match by the same rules. Arrays must have the same length and
   match element by element.
 

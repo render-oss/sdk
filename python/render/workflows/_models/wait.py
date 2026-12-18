@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from render.workflows._models.step import StepError, StepKey
-from render.workflows._models.wire import parse_base64
+from render.workflows._models.step import StepError, StepKey, StepResult
 
 
 @dataclass(frozen=True)
@@ -15,7 +14,7 @@ class FinishedStep:
 
     step_key: StepKey
     output: str | None = None
-    """The step's JSON output, decoded from the wire's base64."""
+    """The step's JSON output, decoded from the wire."""
     error: StepError | None = None
 
 
@@ -58,14 +57,12 @@ def wait_result(targets: list[StepKey], d: dict[str, Any]) -> WaitResult:
         item = by_key[step_key]
         if not item.get("resolved"):
             continue
-        result = item.get("result") or {}
+        result = StepResult.from_dict(item.get("result") or {})
         finished.append(
             FinishedStep(
                 step_key=step_key,
-                output=parse_base64(result["output"]) if result.get("output") else None,
-                error=StepError.from_dict(result["error"])
-                if result.get("error")
-                else None,
+                output=result.output,
+                error=result.error,
             )
         )
     if not finished:

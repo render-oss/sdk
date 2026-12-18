@@ -3,6 +3,7 @@ from render.workflows._models.step import (
     Any as Any,
     Enum as Enum,
     Payload as Payload,
+    Serializer as Serializer,
     SignalRequest as SignalRequest,
     SleepRequest as SleepRequest,
     StepAttempt as StepAttempt,
@@ -27,6 +28,6 @@ from render.workflows._models.step import (
     dataclass as dataclass,
     datetime as datetime,
     field as field,
-    parse_base64 as parse_base64,
+    parse_payload as parse_payload,
     parse_time as parse_time,
 )

@@ -43,7 +43,7 @@ class Checker:
     def payload(self, where: str, value: Any) -> None:
         if not isinstance(value, dict) or set(value) != {"serializer", "value"}:
             self.fail(where, 'a payload must be {"serializer": ..., "value": ...}')
-        elif value["serializer"] != "json":
+        elif value["serializer"] not in ("json", "json_zstd"):
             self.fail(where, f"unknown serializer {value['serializer']!r}")
 
     def error(self, where: str, value: Any) -> None:

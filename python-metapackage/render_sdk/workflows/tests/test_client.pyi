@@ -20,6 +20,7 @@ from render.workflows.tests.test_client import (
     _startup as _startup,
     b64_json as b64_json,
     datetime as datetime,
+    encode_zstd as encode_zstd,
     test_a_hung_step_sleep_is_retried_as_a_timeout as test_a_hung_step_sleep_is_retried_as_a_timeout,
     test_a_non_json_step_sleep_answer_is_unexpected as test_a_non_json_step_sleep_answer_is_unexpected,
     test_a_step_write_rejects_an_answer_that_breaks_the_contract as test_a_step_write_rejects_an_answer_that_breaks_the_contract,
@@ -33,6 +34,7 @@ from render.workflows.tests.test_client import (
     test_step_sleep_posts_the_sleep_and_ignores_the_answer as test_step_sleep_posts_the_sleep_and_ignores_the_answer,
     test_wait_rejects_an_answer_that_breaks_the_contract as test_wait_rejects_an_answer_that_breaks_the_contract,
     test_wait_rejects_an_answer_that_is_not_json as test_wait_rejects_an_answer_that_is_not_json,
+    test_wait_rejects_invalid_payloads as test_wait_rejects_invalid_payloads,
     test_wait_rejects_results_that_dont_match_the_targets as test_wait_rejects_results_that_dont_match_the_targets,
     test_wait_sends_step_keys_and_decodes_results_by_step_key as test_wait_sends_step_keys_and_decodes_results_by_step_key,
 )

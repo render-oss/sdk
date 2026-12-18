@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import base64
+import sys
 from dataclasses import fields, is_dataclass
 from datetime import datetime
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Any, cast
 
 from dateutil.parser import isoparse
@@ -82,6 +83,40 @@ def parse_time(value: str) -> datetime:
     return parsed
 
 
-def parse_base64(value: str) -> str:
-    """Decode base64 text, raising ValueError if it isn't any."""
-    return base64.b64decode(value, validate=True).decode()
+class Serializer(IntEnum):
+    JSON = 1
+    JSON_ZSTD = 2
+
+
+def zstd():
+    # Load the codec only when a step uses it.
+    if sys.version_info >= (3, 14):
+        from compression import zstd as codec
+    else:
+        from backports import zstd as codec
+
+    return codec
+
+
+def parse_payload(
+    value: str | None, serializer: int | None = Serializer.JSON
+) -> str | None:
+    """Decode a step payload to the JSON text used by replay."""
+    if not value:
+        return None
+    try:
+        # A missing, null or zero serializer is the default, JSON, as in
+        # older history rows and the proto's unspecified value.
+        encoding = Serializer(serializer or Serializer.JSON)
+    except ValueError:
+        raise ValueError(
+            f"unsupported step payload serializer: {serializer!r}"
+        ) from None
+    data = base64.b64decode(value, validate=True)
+    if encoding is Serializer.JSON_ZSTD:
+        codec = zstd()
+        try:
+            data = codec.decompress(data)
+        except codec.ZstdError as e:
+            raise ValueError("invalid json_zstd step payload") from e
+    return data.decode()

@@ -1,0 +1,57 @@
+{
+  "description": "Replay returns the recorded zstd-compressed step output without running the step or writing to history.",
+  "attempt": 1,
+  "history": {
+    "steps": [
+      {
+        "step_key": {
+          "seq": 0
+        },
+        "type": "inline",
+        "task_name": "charge_card",
+        "workflow_attempt": 0,
+        "input": {
+          "serializer": "json",
+          "value": [
+            100
+          ]
+        },
+        "output": {
+          "serializer": "json_zstd",
+          "value": [
+            "ch_123"
+          ]
+        },
+        "started_at": "2026-10-14T12:00:00Z",
+        "completed_at": "2026-10-14T12:00:01Z"
+      }
+    ],
+    "step_attempts": []
+  },
+  "workflow": [
+    {
+      "method": "run",
+      "name": "charge_card",
+      "args": [
+        100
+      ],
+      "attempts": []
+    }
+  ],
+  "exchanges": [],
+  "callback": {
+    "complete": {
+      "output": {
+        "serializer": "json",
+        "value": [
+          {
+            "results": [
+              "ch_123"
+            ]
+          }
+        ]
+      },
+      "error": null
+    }
+  }
+}
