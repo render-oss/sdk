@@ -5,6 +5,10 @@ import pytest
 
 from render.client.errors import ClientError, RenderError
 from render.public_api.client import AuthenticatedClient
+from render.shared_filesystem import (
+    SharedFilesystemInUseError,
+    SharedFilesystemNotFoundError,
+)
 from render.shared_filesystem.client import SharedFilesystemClient
 from render.shared_filesystem.client_sync import (
     SyncSharedFilesystemClient,
@@ -159,3 +163,86 @@ def test_sync_create_returns_the_filesystem():
 
     client = SyncSharedFilesystemClient(_internal(handler), default_owner_id="tea-test")
     assert client.create("data").id == "sfs-abc"
+
+
+@pytest.mark.asyncio
+async def test_delete_sends_the_id():
+    captured = {}
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        captured["method"] = request.method
+        captured["path"] = request.url.path
+        return httpx2.Response(204)
+
+    client = SharedFilesystemClient(_internal(handler))
+    assert await client.delete("sfs-abc") is None
+
+    assert captured["method"] == "DELETE"
+    assert captured["path"] == "/v1/shared-filesystems/sfs-abc"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "error_type"),
+    [
+        (
+            409,
+            {
+                "code": "shared_filesystem_in_use",
+                "message": "shared filesystem is mounted by a sandbox that has not ended",
+            },
+            SharedFilesystemInUseError,
+        ),
+        (
+            404,
+            {"message": "shared filesystem not found"},
+            SharedFilesystemNotFoundError,
+        ),
+    ],
+)
+async def test_delete_raises_typed_errors(status, body, error_type):
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            status, json=body, headers={"render-request-id": "req-1"}
+        )
+
+    client = SharedFilesystemClient(_internal(handler))
+    with pytest.raises(error_type) as exc_info:
+        await client.delete("sfs-abc")
+    assert exc_info.value.status_code == status
+    assert exc_info.value.request_id == "req-1"
+
+
+@pytest.mark.asyncio
+async def test_delete_in_use_error_carries_the_message():
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            409,
+            json={"code": "shared_filesystem_in_use", "message": "terminate them"},
+        )
+
+    client = SharedFilesystemClient(_internal(handler))
+    with pytest.raises(SharedFilesystemInUseError, match="terminate them") as exc_info:
+        await client.delete("sfs-abc")
+    assert exc_info.value.code == "shared_filesystem_in_use"
+
+
+@pytest.mark.asyncio
+async def test_delete_raises_a_plain_client_error_for_other_conflicts():
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(409, json={"code": "other", "message": "no"})
+
+    client = SharedFilesystemClient(_internal(handler))
+    with pytest.raises(ClientError) as exc_info:
+        await client.delete("sfs-abc")
+    assert not isinstance(exc_info.value, SharedFilesystemInUseError)
+    assert exc_info.value.status_code == 409
+
+
+def test_sync_delete_raises_in_use():
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(409, json={"code": "shared_filesystem_in_use"})
+
+    client = SyncSharedFilesystemClient(_internal(handler))
+    with pytest.raises(SharedFilesystemInUseError):
+        client.delete("sfs-abc")

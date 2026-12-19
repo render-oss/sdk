@@ -61,6 +61,22 @@ class SyncSharedFilesystemClient:
         """
         return self.api.create(self._resolve_owner_id(owner_id), name)
 
+    def delete(self, shared_filesystem_id: str) -> None:
+        """
+        Deletes a shared filesystem and its data
+
+        Once deleted, the shared filesystem name is immediately available for reuse. Shared
+        filesystems that are in-use can't be deleted.
+
+        Note: Any sandbox runtime snapshots that had the shared filesystem mounted will no longer be
+        able to be restored once the shared filesystem is deleted.
+
+        Raises:
+            - SharedFilesystemNotFoundError if the shared filesystem could not be found.
+            - SharedFilesystemInUseError if the shared filesystem is currently in use.
+        """
+        self.api.delete(shared_filesystem_id)
+
     def _resolve_owner_id(self, owner_id: str | None) -> str:
         resolved = owner_id or self._default_owner_id
         if not resolved:

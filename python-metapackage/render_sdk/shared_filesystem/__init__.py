@@ -15,6 +15,8 @@ __doc__ = _real.__doc__
 __all__ = [
     "SharedFilesystem",
     "SharedFilesystemClient",
+    "SharedFilesystemInUseError",
+    "SharedFilesystemNotFoundError",
 ]
 
 

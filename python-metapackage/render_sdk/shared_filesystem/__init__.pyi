@@ -2,9 +2,13 @@
 from render.shared_filesystem import (
     SharedFilesystem as SharedFilesystem,
     SharedFilesystemClient as SharedFilesystemClient,
+    SharedFilesystemInUseError as SharedFilesystemInUseError,
+    SharedFilesystemNotFoundError as SharedFilesystemNotFoundError,
 )
 
 __all__ = [
     "SharedFilesystem",
     "SharedFilesystemClient",
+    "SharedFilesystemInUseError",
+    "SharedFilesystemNotFoundError",
 ]
