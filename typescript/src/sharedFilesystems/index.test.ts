@@ -1,5 +1,10 @@
 import type { Client } from "openapi-fetch";
-import { ClientError, RenderError } from "../errors.js";
+import {
+  ClientError,
+  RenderError,
+  SharedFilesystemInUseError,
+  SharedFilesystemNotFoundError,
+} from "../errors.js";
 import type { paths } from "../generated/schema.js";
 import { type SharedFilesystem, SharedFilesystemsClient } from "./index.js";
 
@@ -25,6 +30,16 @@ function mockPost(result: { status: number; data?: unknown; error?: unknown }): 
   return {
     POST: vi.fn().mockResolvedValue({
       data: result.data,
+      error: result.error,
+      response: new Response(null, { status: result.status }),
+    }),
+  } as unknown as Client<paths>;
+}
+
+function mockDelete(result: { status: number; error?: unknown }): Client<paths> {
+  return {
+    DELETE: vi.fn().mockResolvedValue({
+      data: undefined,
       error: result.error,
       response: new Response(null, { status: result.status }),
     }),
@@ -117,6 +132,57 @@ describe("SharedFilesystemsClient", () => {
       expect((err as Error).message).toContain(
         "Failed to create shared filesystem in workspace tea-default",
       );
+    });
+  });
+
+  describe("delete", () => {
+    it("deletes the filesystem by ID", async () => {
+      const apiClient = mockDelete({ status: 204 });
+      const client = new SharedFilesystemsClient(apiClient);
+
+      await expect(client.delete({ sharedFilesystemId: FILESYSTEM.id })).resolves.toBeUndefined();
+      expect(apiClient.DELETE).toHaveBeenCalledWith("/shared-filesystems/{sharedFilesystemId}", {
+        params: { path: { sharedFilesystemId: FILESYSTEM.id } },
+      });
+    });
+
+    it.each([
+      {
+        status: 409,
+        error: {
+          code: "shared_filesystem_in_use",
+          message: "shared filesystem is mounted by a sandbox that has not ended",
+        },
+        ErrorClass: SharedFilesystemInUseError,
+      },
+      {
+        status: 404,
+        error: { message: "shared filesystem not found" },
+        ErrorClass: SharedFilesystemNotFoundError,
+      },
+    ])("throws $ErrorClass.name for a $status", async ({ status, error, ErrorClass }) => {
+      const apiClient = mockDelete({ status, error });
+      const client = new SharedFilesystemsClient(apiClient);
+
+      const err = await client
+        .delete({ sharedFilesystemId: FILESYSTEM.id })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ErrorClass);
+      expect((err as ClientError).statusCode).toBe(status);
+      expect((err as Error).message).toContain(
+        `Failed to delete shared filesystem ${FILESYSTEM.id}`,
+      );
+    });
+
+    it("throws a plain ClientError for a 409 with another code", async () => {
+      const apiClient = mockDelete({ status: 409, error: { code: "other", message: "no" } });
+      const client = new SharedFilesystemsClient(apiClient);
+
+      const err = await client
+        .delete({ sharedFilesystemId: FILESYSTEM.id })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ClientError);
+      expect(err).not.toBeInstanceOf(SharedFilesystemInUseError);
     });
   });
 });

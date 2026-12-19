@@ -11,6 +11,7 @@ import {
   SandboxSnapshotNotReadyError,
   SandboxSnapshotPlanMismatchError,
   ServerError,
+  SharedFilesystemInUseError,
 } from "../errors.js";
 
 export const getApiError = (
@@ -86,6 +87,8 @@ const clientErrorForCode = (code?: string): typeof ClientError => {
       return SandboxImageInUseError;
     case "port_not_exposed":
       return SandboxPortNotExposedError;
+    case "shared_filesystem_in_use":
+      return SharedFilesystemInUseError;
     default:
       return ClientError;
   }

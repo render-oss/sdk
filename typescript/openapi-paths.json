@@ -30,6 +30,7 @@
     "/sandboxes/{sandboxId}/suspend",
     "/sandboxes/{sandboxId}/terminate",
     "/shared-filesystems",
+    "/shared-filesystems/{sharedFilesystemId}",
     "/task-runs",
     "/task-runs/{taskRunId}"
   ]

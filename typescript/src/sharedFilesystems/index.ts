@@ -1,6 +1,6 @@
 import type { Client } from "openapi-fetch";
 
-import { RenderError } from "../errors.js";
+import { ClientError, RenderError, SharedFilesystemNotFoundError } from "../errors.js";
 import type { components, paths } from "../generated/schema.js";
 import { getApiError } from "../utils/http.js";
 
@@ -21,6 +21,11 @@ export type SharedFilesystemCreateInput = {
   name: string;
   /** Defaults to the client's owner ID. */
   ownerId?: `tea-${string}`;
+};
+
+/** Options for deleting a shared filesystem */
+export type SharedFilesystemDeleteInput = {
+  sharedFilesystemId: string;
 };
 
 /**
@@ -56,7 +61,7 @@ export class SharedFilesystemsClient {
 
   /**
    *
-   * @param param0 Creates a shared filesystem with the given name
+   * Creates a shared filesystem with the given name
    *
    * This call is idempotent, so subsequent creates with the same name will
    * return the existing filesystem with that name
@@ -72,6 +77,41 @@ export class SharedFilesystemsClient {
       throw apiError(error, response, `Failed to create shared filesystem in workspace ${owner}`);
     }
     return data;
+  }
+
+  /**
+   * Deletes a shared filesystem and its data
+   *
+   * Once deleted, the shared filesystem name is immediately available for reuse. Shared
+   * filesystems that are in-use can't be deleted.
+   *
+   * Note: Any sandbox runtime snapshots that had the shared filesystem mounted will no longer be
+   * able to be restored once the shared filesystem is deleted.
+   *
+   * @throws
+   * - SharedFilesystemNotFoundError if the shared filesystem could not be found.
+   * - SharedFilesystemInUseError if the shared filesystem is currently in use.
+   */
+  async delete({ sharedFilesystemId }: SharedFilesystemDeleteInput): Promise<void> {
+    const { error, response } = await this.apiClient.DELETE(
+      "/shared-filesystems/{sharedFilesystemId}",
+      { params: { path: { sharedFilesystemId } } },
+    );
+    if (error === undefined && response.ok) {
+      return;
+    }
+    const err = apiError(
+      error,
+      response,
+      `Failed to delete shared filesystem ${sharedFilesystemId}`,
+    );
+    if (err instanceof ClientError && err.statusCode === 404) {
+      throw Object.assign(
+        new SharedFilesystemNotFoundError(err.message, err.statusCode, err.response, err.code),
+        { requestId: err.requestId, retryAfter: err.retryAfter, rateLimit: err.rateLimit },
+      );
+    }
+    throw err;
   }
 
   private resolveOwnerId(ownerId: string | undefined): string {

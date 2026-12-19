@@ -80,6 +80,7 @@ export {
 export {
   type SharedFilesystem,
   type SharedFilesystemCreateInput,
+  type SharedFilesystemDeleteInput,
   type SharedFilesystemListInput,
   SharedFilesystemsClient,
 } from "./sharedFilesystems/index.js";

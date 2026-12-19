@@ -327,6 +327,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/shared-filesystems/{sharedFilesystemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the shared filesystem. */
+                sharedFilesystemId: components["parameters"]["sharedFilesystemId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete shared filesystem
+         * @description Delete a shared filesystem and all of its data. The filesystem no
+         *     longer appears in lists, and its name can be used again right away;
+         *     a sandbox that mounts the name afterwards gets a new, empty
+         *     filesystem. The data is removed in the background a few minutes
+         *     later and cannot be recovered.
+         *
+         *     Runtime snapshots of sandboxes that mounted the filesystem can no
+         *     longer be restored, because a restore must mount the same
+         *     filesystem.
+         */
+        delete: operations["delete-shared-filesystem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandbox-groups": {
         parameters: {
             query?: never;
@@ -2291,6 +2322,8 @@ export interface components {
         FlowRunIDParam: string;
         /** @description The key (path) of the object */
         objectKeyPathParam: string;
+        /** @description The ID of the shared filesystem. */
+        sharedFilesystemId: components["schemas"]["sharedFilesystemId"];
         /** @description The ID of the sandbox. */
         sandboxId: components["schemas"]["sandboxId"];
         /** @description The ID of the workspace the sandbox belongs to. If provided, it must match the sandbox's workspace. If omitted, Render determines the workspace from the sandbox ID. */
@@ -3279,6 +3312,47 @@ export interface operations {
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             409: components["responses"]["409Conflict"];
+            429: components["responses"]["429RateLimit"];
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    "delete-shared-filesystem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ID of the shared filesystem. */
+                sharedFilesystemId: components["parameters"]["sharedFilesystemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared filesystem was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            /**
+             * @description The current state of the resource conflicts with this request.
+             *
+             *     - `shared_filesystem_in_use`: A sandbox that has not terminated or errored still mounts this filesystem. This includes suspended sandboxes. Terminate those sandboxes before retrying.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["error"];
+                };
+            };
             429: components["responses"]["429RateLimit"];
             500: components["responses"]["500InternalServerError"];
             503: components["responses"]["503ServiceUnavailable"];

@@ -176,6 +176,28 @@ export class SandboxImageInUseError extends ClientError {
 }
 
 /**
+ * No shared filesystem exists with the given filesystem ID.
+ */
+export class SharedFilesystemNotFoundError extends ClientError {
+  constructor(message: string, statusCode: number, response?: any, code?: string) {
+    super(message, statusCode, response, code);
+    this.name = "SharedFilesystemNotFoundError";
+    Object.setPrototypeOf(this, SharedFilesystemNotFoundError.prototype);
+  }
+}
+
+/**
+ * Delete failed because the shared filesystem is currently in use.
+ */
+export class SharedFilesystemInUseError extends ClientError {
+  constructor(message: string, statusCode: number, response?: any, code?: string) {
+    super(message, statusCode, response, code);
+    this.name = "SharedFilesystemInUseError";
+    Object.setPrototypeOf(this, SharedFilesystemInUseError.prototype);
+  }
+}
+
+/**
  * The credential, or the sandbox group it is addressed through, does not exist. `restore()` also
  * throws it for a version the credential does not retain.
  */
