@@ -42,6 +42,7 @@ class ErrorCode(StrEnum):
     SANDBOX_GROUP_SUSPENDED = "sandbox_group_suspended"
     SANDBOX_INGRESS_NOT_FOUND = "sandbox_ingress_not_found"
     SANDBOX_NOT_RUNNING = "sandbox_not_running"
+    SHARED_FILESYSTEM_IN_USE = "shared_filesystem_in_use"
     SNAPSHOT_CREATING = "snapshot_creating"
     SNAPSHOT_MOUNT_MISMATCH = "snapshot_mount_mismatch"
     SNAPSHOT_NOT_AVAILABLE = "snapshot_not_available"

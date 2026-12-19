@@ -1473,6 +1473,8 @@ export interface components {
              * @example /data
              */
             mountPath: string;
+            /** @description Whether the sandbox can only read the filesystem. Writes to a read-only mount fail. Other sandboxes can still mount the same filesystem read-write. Defaults to false. */
+            readOnly?: boolean;
         };
         /** @description An isolated compute environment for running code, executing commands, and transferring files. */
         sandbox: {
