@@ -128,3 +128,58 @@ func TestSharedFilesystemsCreate_requiresOwner(t *testing.T) {
 	require.ErrorContains(t, err, "owner ID is required")
 	assert.Zero(t, requests)
 }
+
+func TestSharedFilesystemsDelete(t *testing.T) {
+	tests := []struct {
+		name         string
+		status       int
+		body         string
+		wantSentinel error
+		wantStatus   int
+	}{
+		{name: "deletes the filesystem", status: http.StatusNoContent},
+		{name: "not found", status: http.StatusNotFound, body: `{"message":"shared filesystem not found"}`, wantSentinel: ErrSharedFilesystemNotFound, wantStatus: http.StatusNotFound},
+		{
+			name:         "in use",
+			status:       http.StatusConflict,
+			body:         `{"code":"shared_filesystem_in_use","message":"shared filesystem is mounted by a sandbox that has not ended; terminate those sandboxes before deleting it"}`,
+			wantSentinel: ErrSharedFilesystemInUse,
+			wantStatus:   http.StatusConflict,
+		},
+		{name: "conflict with another code", status: http.StatusConflict, body: `{"code":"other","message":"no"}`, wantStatus: http.StatusConflict},
+		{name: "server error", status: http.StatusInternalServerError, body: `{"message":"boom"}`, wantStatus: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(UseLocalDev, "")
+			t.Setenv(LocalDevURL, "")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodDelete, r.Method)
+				assert.Equal(t, "/v1/shared-filesystems/sfs-1", r.URL.Path)
+				if tt.body != "" {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer server.Close()
+			client, err := NewClient(WithToken("test"), WithBaseURL(server.URL))
+			require.NoError(t, err)
+
+			err = client.SharedFilesystems.Delete(context.Background(), "sfs-1")
+
+			if tt.wantStatus == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var apiErr *APIError
+			require.ErrorAs(t, err, &apiErr)
+			assert.Equal(t, tt.wantStatus, apiErr.StatusCode)
+			if tt.wantSentinel != nil {
+				assert.ErrorIs(t, err, tt.wantSentinel)
+			} else {
+				assert.NotErrorIs(t, err, ErrSharedFilesystemInUse)
+			}
+		})
+	}
+}

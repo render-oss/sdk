@@ -72,11 +72,22 @@ sandbox, err := client.Sandboxes.Create(ctx, render.CreateSandboxParams{
 })
 
 filesystems, err := client.SharedFilesystems.List(ctx)
+
+err = client.SharedFilesystems.Delete(ctx, filesystem.ID)
 ```
 
 `Create` is idempotent: if the workspace already has a filesystem with that
 name, it returns that filesystem. If that filesystem is in a different region,
 `Create` returns an `*APIError` with `StatusCode` 409.
+
+`Delete` deletes a shared filesystem and its data. Once deleted, the shared
+filesystem name is immediately available for reuse. Shared filesystems that are
+in-use can't be deleted. `Delete` returns `ErrSharedFilesystemInUse` while the
+filesystem is in-use, and `ErrSharedFilesystemNotFound` if it does not exist.
+Match them with `errors.Is`.
+
+Note: Any sandbox runtime snapshots that had the shared filesystem mounted will
+no longer be able to be restored once the shared filesystem is deleted.
 
 ## Development
 

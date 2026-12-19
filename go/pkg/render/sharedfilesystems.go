@@ -2,7 +2,9 @@ package render
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/render-oss/sdk/go/pkg/render/internal/client"
@@ -32,6 +34,15 @@ type SharedFilesystem struct {
 type SharedFilesystemClient struct {
 	client *Client
 }
+
+var (
+	// No shared filesystem exists with the given filesystem ID.
+	ErrSharedFilesystemNotFound = errors.New("shared filesystem not found")
+	// Delete failed because the shared filesystem is currently in use.
+	ErrSharedFilesystemInUse = errors.New("shared filesystem in use")
+)
+
+const sharedFilesystemInUseCode = "shared_filesystem_in_use"
 
 type CreateSharedFilesystemParams struct {
 	Name string
@@ -89,6 +100,24 @@ func (s *SharedFilesystemClient) List(ctx context.Context) ([]SharedFilesystem, 
 	return filesystems, nil
 }
 
+// Delete removes a shared filesystem and its data
+//
+// Once deleted, the shared filesystem name is immediately available for reuse.
+// Shared filesystems that are in-use can't be deleted.
+//
+// Note: Any sandbox runtime snapshots that had the shared filesystem mounted
+// will no longer be able to be restored once the shared filesystem is deleted.
+func (s *SharedFilesystemClient) Delete(ctx context.Context, id string) error {
+	resp, err := s.client.internal.DeleteSharedFilesystemWithResponse(ctx, id)
+	if err != nil {
+		return fmt.Errorf("failed to make delete shared filesystem request: %w", err)
+	}
+	if resp.StatusCode() >= 300 {
+		return sharedFilesystemError("delete shared filesystem", id, resp.HTTPResponse, resp.Body)
+	}
+	return nil
+}
+
 func (s *SharedFilesystemClient) ownerID() (string, error) {
 	ownerID := s.client.defaultOwnerID()
 	if ownerID == "" {
@@ -105,4 +134,19 @@ func toSharedFilesystem(fs sharedfilesystems.SharedFilesystem) SharedFilesystem 
 		Region:    fs.Region,
 		CreatedAt: fs.CreatedAt,
 	}
+}
+
+func sharedFilesystemError(op, id string, resp *http.Response, body []byte) error {
+	if resp.StatusCode == http.StatusNotFound {
+		return notFoundError(ErrSharedFilesystemNotFound, id, resp, body)
+	}
+	err := apiError(op, resp, body)
+	if resp.StatusCode == http.StatusConflict && err.Code == sharedFilesystemInUseCode {
+		failure := op + " failed"
+		if err.Message != "" {
+			failure += ": " + err.Message
+		}
+		return err.withSentinel(ErrSharedFilesystemInUse, failure)
+	}
+	return err
 }
