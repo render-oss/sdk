@@ -62,9 +62,11 @@ const NO_BATCH_RE = /Step 0 completed without a recorded completion batch/;
 const WITHIN_STEP_RE = /ctx\.step can't be called within a step: step "nested"/;
 const NAME_FIRST_RE = /takes the step's name first/;
 const EMPTY_NAME_RE = /needs a non-empty step name/;
-const NESTED_WORKFLOW_RE = /can't run another workflow/;
+const UNREGISTERED_WORKFLOW_RE = /Workflow 'gone' is not registered/;
 const USE_STEP_RE = /use ctx\.step to run a function/;
 const USE_INVOKE_RE = /is a registered task; use ctx\.invoke to run it/;
+const USE_INVOKE_FOR_WORKFLOW_RE =
+  /child is a workflow; use ctx\.invoke to run it as a child workflow/;
 const SLEEP_LIMIT_RE = /at most 30 days/;
 const SLEEP_MINIMUM_RE = /at least 5 seconds/;
 const SIGNAL_CHANNEL_RE = /needs a channelName of 1 to 128/;
@@ -115,6 +117,8 @@ class FakeDurableServer {
   readonly inject = new Map<string, Injected>();
   /** Runs before a /step-inline/<kind> request is applied. */
   beforeInline?: (kind: InlineKind, body: any) => void;
+  /** Lineage /input reports, as the server sends it for a child run. */
+  lineage: { root_task_run_id?: string; parent_task_run_id?: string } = {};
 
   readonly socketPath: string;
   private readonly dir: string;
@@ -218,6 +222,7 @@ class FakeDurableServer {
           task_name: this.taskName,
           input: b64(this.args),
           task_run_id: "trn-wf",
+          ...this.lineage,
           is_workflow: true,
           attempt: this.attempt,
           history:
@@ -512,7 +517,7 @@ describe("workflow", () => {
       await serve("wf", [5]);
 
       expect(await server.execute()).toEqual({ outcome: "completed" });
-      expect(server.output()).toEqual([10, 11, { flowRunId: "trn-wf" }]);
+      expect(server.output()).toEqual([10, 11, { flowRunId: "trn-wf", rootFlowRunId: "trn-wf" }]);
       expect(
         server.inline("start").map((s) => [s.step_key, s.task_name, unb64(s.input ?? "")]),
       ).toEqual([
@@ -536,7 +541,7 @@ describe("workflow", () => {
       server.requests.length = 0;
       await server.execute();
       expect(calls).toBe(1);
-      expect(server.output()).toEqual([10, 11, { flowRunId: "trn-wf" }]);
+      expect(server.output()).toEqual([10, 11, { flowRunId: "trn-wf", rootFlowRunId: "trn-wf" }]);
       expect(server.paths()).toEqual(["/input", "/callback"]);
     });
 
@@ -1279,6 +1284,14 @@ describe("workflow", () => {
       await server.execute();
       expect(server.lastCallback().error?.details).toMatch(USE_INVOKE_RE);
     });
+
+    it("points ctx.step at ctx.invoke when given a workflow", async () => {
+      const child = flow({ name: "child" }, async () => 1);
+      flow({ name: "wf" }, (ctx) => (ctx.step as any)("child", child));
+      await serve("wf");
+      await server.execute();
+      expect(server.lastCallback().error?.details).toMatch(USE_INVOKE_FOR_WORKFLOW_RE);
+    });
   });
 
   describe("determinism", () => {
@@ -1666,12 +1679,111 @@ describe("workflow", () => {
         expect(server.paths()).not.toContain("/run-subtask");
       });
 
-      it("rejects a workflow passed to ctx.invoke", async () => {
-        const inner = flow({ name: "inner" }, () => 1);
-        flow({ name: "wf" }, (ctx) => (ctx as any).invoke(inner));
+      it("fails the run when the workflow isn't registered", async () => {
+        const gone = flow({ name: "gone" }, () => 1);
+        flow({ name: "wf" }, (ctx) => ctx.invoke(gone));
+        TaskRegistry.getInstance().register(() => 1, { name: "gone" });
         await serve("wf");
         await server.execute();
-        expect(server.lastCallback().error?.details).toMatch(NESTED_WORKFLOW_RE);
+        expect(server.lastCallback().error?.details).toMatch(UNREGISTERED_WORKFLOW_RE);
+        expect(server.paths()).not.toContain("/run-subtask");
+      });
+    });
+
+    describe("a child workflow", () => {
+      it("starts it like a task, waits for its result and memoizes it on replay", async () => {
+        const child = flow({ name: "child" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, (ctx) => ctx.invoke(child, ["o-1"]));
+        await serve("wf");
+
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("child result");
+        expect(subtasks()).toEqual([[{ seq: 0 }, "child", ["o-1"], undefined]]);
+        expect(waits()).toEqual([[{ seq: 0 }]]);
+
+        server.requests.length = 0;
+        await server.execute();
+        expect(server.output()).toBe("child result");
+        expect(server.paths()).toEqual(["/input", "/callback"]);
+      });
+
+      it("reattaches to a recorded child workflow on replay", async () => {
+        const child = flow({ name: "child" }, (_ctx, id: string) => id);
+        flow({ name: "wf" }, (ctx) => ctx.invoke(child, ["o-1"]));
+        await serve("wf");
+        server.attempt = 1;
+        server.steps.set(0, {
+          step_key: { seq: 0 },
+          type: "invoked",
+          task_name: "child",
+          workflow_attempt: 0,
+          input: b64(["o-1"]),
+          child_run_id: "frn-child",
+          started_at: new Date().toISOString(),
+        });
+        server.wait = (childRunId) => ({ action: "done", complete: { output: b64([childRunId]) } });
+
+        expect(await server.execute()).toEqual({ outcome: "completed" });
+        expect(server.output()).toBe("frn-child");
+        expect(server.paths()).toEqual(["/input", "/wait", "/callback"]);
+      });
+
+      it("fails the run when a replay invokes a different workflow", async () => {
+        const child = flow({ name: "child" }, () => 1);
+        const other = flow({ name: "other" }, () => 2);
+        let target = child;
+        flow({ name: "wf" }, (ctx) => ctx.invoke(target));
+        await serve("wf");
+        await server.execute();
+
+        target = other;
+        await server.execute();
+        const determinism = server.lastCallback().error?.determinism;
+        expect(determinism?.expected).toBe("invoked child()");
+        expect(determinism?.actual).toBe("invoked other()");
+      });
+
+      it.each([
+        ["fails", "boom"],
+        ["is canceled", "canceled"],
+      ])("rejects with a StepError when the child workflow %s", async (_case, details) => {
+        const child = flow({ name: "child" }, () => 1);
+        flow({ name: "wf" }, async (ctx) => {
+          try {
+            return await ctx.invoke(child);
+          } catch (error) {
+            return error instanceof StepError ? `caught: ${error.message}` : "wrong error";
+          }
+        });
+        await serve("wf");
+        server.wait = () => ({ action: "done", error: { details } });
+
+        await server.execute();
+        expect(server.output()).toBe(`caught: ${details}`);
+      });
+    });
+  });
+
+  describe("metadata", () => {
+    it("makes a top-level workflow its own root", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.metadata);
+      await serve("wf");
+      server.lineage = { root_task_run_id: "", parent_task_run_id: "" };
+
+      await server.execute();
+      expect(server.output()).toEqual({ flowRunId: "trn-wf", rootFlowRunId: "trn-wf" });
+    });
+
+    it("reports a child workflow's root and parent", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.metadata);
+      await serve("wf");
+      server.lineage = { root_task_run_id: "frn-root", parent_task_run_id: "frn-parent" };
+
+      await server.execute();
+      expect(server.output()).toEqual({
+        flowRunId: "trn-wf",
+        rootFlowRunId: "frn-root",
+        parentFlowRunId: "frn-parent",
       });
     });
   });
@@ -2456,6 +2568,7 @@ describe("FlowContext types", () => {
       cents,
     }));
     const ping = task({ name: "typesPing" }, () => "pong");
+    const childFlow = flow({ name: "typesChildFlow" }, async (_ctx, id: string) => id.length);
     function charge(id: string, total: number) {
       return { id, total };
     }
@@ -2466,6 +2579,9 @@ describe("FlowContext types", () => {
         cents: number;
       }>();
       expectTypeOf(await ctx.invoke(ping)).toEqualTypeOf<string>();
+      expectTypeOf(await ctx.invoke(childFlow, ["o"])).toEqualTypeOf<number>();
+      // @ts-expect-error wrong argument types for a workflow
+      await ctx.invoke(childFlow, [1]);
       expectTypeOf(
         await ctx.step("charge", charge, ["o", 1], { retry: { maxRetries: 1, waitDurationMs: 0 } }),
       ).toEqualTypeOf<{

@@ -210,7 +210,12 @@ export interface FlowOptions {
 
 /** Metadata about a workflow run. */
 export interface FlowRunMetadata {
+  /** This run's ID. */
   readonly flowRunId: string;
+  /** The ID of the top-level workflow run. Equals `flowRunId` for a top-level run. */
+  readonly rootFlowRunId: string;
+  /** The ID of the workflow run that invoked this one. Undefined for a top-level run. */
+  readonly parentFlowRunId?: string;
 }
 
 /** Options for a step. */
@@ -263,13 +268,14 @@ export interface FlowContext {
   readonly metadata: FlowRunMetadata;
 
   /**
-   * Invoke a registered task detached: its own task run, on its own
-   * compute, under its own retry policy. It starts right away, whether or
-   * not the workflow awaits the result. The promise rejects with a
-   * `StepError` if the task fails.
+   * Invoke a registered task or workflow detached: its own run, on its own
+   * compute. A task runs under its own retry policy; a workflow runs as a
+   * child workflow with its own step history. It starts right away, whether
+   * or not the workflow awaits the result. The promise rejects with a
+   * `StepError` if the run fails or is canceled.
    */
   invoke<TArgs extends unknown[], TResult>(
-    task: TaskDefinition<TArgs, TResult>,
+    target: TaskDefinition<TArgs, TResult> | FlowDefinition<TArgs, TResult>,
     ...args: TArgs extends [] ? [args?: TArgs] : [args: TArgs]
   ): Promise<Awaited<TResult>>;
 

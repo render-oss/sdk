@@ -5,6 +5,7 @@ import { canonicalJson, decodeArgs, encodeArgs, encodeOutput, Serializer } from 
 import { TaskRegistry } from "../registry.js";
 import type {
   FlowContext,
+  FlowDefinition,
   FlowRunMetadata,
   GetInputResponse,
   Payload,
@@ -136,7 +137,12 @@ export class DurableFlowContext implements FlowContext {
     private readonly starter: StepStarter,
   ) {
     this.sessionId = input.task_run_id ?? "";
-    this.metadata = { flowRunId: this.sessionId };
+    this.metadata = {
+      flowRunId: this.sessionId,
+      // A top-level workflow is its own root; the server may leave the root empty.
+      rootFlowRunId: input.root_task_run_id || this.sessionId,
+      parentFlowRunId: input.parent_task_run_id || undefined,
+    };
     for (const step of input.history?.steps ?? []) {
       this.steps.set(step.step_key.seq, step);
     }
@@ -147,7 +153,10 @@ export class DurableFlowContext implements FlowContext {
     }
   }
 
-  invoke(task: TaskDefinition<any[], any>, args?: unknown[]): Promise<any> {
+  invoke(
+    task: TaskDefinition<any[], any> | FlowDefinition<any[], any>,
+    args?: unknown[],
+  ): Promise<any> {
     const halted = this.guardStep();
     if (halted) {
       return halted;
@@ -155,17 +164,15 @@ export class DurableFlowContext implements FlowContext {
     if (!isTaskDefinition(task)) {
       throw new RenderError(
         typeof task === "function"
-          ? "ctx.invoke takes a registered task; use ctx.step to run a function"
-          : "ctx.invoke takes a registered task",
+          ? "ctx.invoke takes a registered task or flow; use ctx.step to run a function"
+          : "ctx.invoke takes a registered task or flow",
       );
     }
-    if (task.flow) {
-      throw new RenderError(
-        `ctx.invoke(${task.name}): a workflow can't run another workflow; run a task instead`,
-      );
-    }
-    if (!TaskRegistry.getInstance().has(task.name)) {
-      throw new RenderError(`Task '${task.name}' is not registered`);
+    // A workflow target runs as a child workflow; it goes through the same
+    // invoked step as a task, so replay matches it on name and arguments too.
+    const registry = TaskRegistry.getInstance();
+    if (task.flow ? !registry.getFlow(task.name) : !registry.has(task.name)) {
+      throw new RenderError(`${task.flow ? "Workflow" : "Task"} '${task.name}' is not registered`);
     }
     const taskArgs = args ?? [];
     if (!Array.isArray(taskArgs)) {
@@ -232,7 +239,9 @@ export class DurableFlowContext implements FlowContext {
     }
     if (isTaskDefinition(fn)) {
       throw new RenderError(
-        `ctx.step(${name}, ${fn.name}): ${fn.name} is a registered task; use ctx.invoke to run it`,
+        fn.flow
+          ? `ctx.step(${name}, ${fn.name}): ${fn.name} is a workflow; use ctx.invoke to run it as a child workflow`
+          : `ctx.step(${name}, ${fn.name}): ${fn.name} is a registered task; use ctx.invoke to run it`,
       );
     }
     if (typeof fn !== "function") {

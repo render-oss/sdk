@@ -181,7 +181,11 @@ describe("TaskDefinition type", () => {
 describe("FlowContext type", () => {
   it("exposes readonly run metadata", () => {
     expectTypeOf<FlowContext["metadata"]>().toEqualTypeOf<FlowRunMetadata>();
-    expectTypeOf<FlowRunMetadata>().toEqualTypeOf<{ readonly flowRunId: string }>();
+    expectTypeOf<FlowRunMetadata>().toEqualTypeOf<{
+      readonly flowRunId: string;
+      readonly rootFlowRunId: string;
+      readonly parentFlowRunId?: string;
+    }>();
   });
 });
 

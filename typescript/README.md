@@ -193,13 +193,14 @@ flow({ name: "fulfillOrder" }, async (ctx, order: Order) => {
 });
 ```
 
-| Call                                    | Description                                                          |
-| --------------------------------------- | -------------------------------------------------------------------- |
-| `ctx.step(name, fn, [args], { retry })` | Runs a plain function inline as the step `name`, retrying in-process |
-| `ctx.step(name, fn, { retry })`         | Runs a zero-argument function inline as the step `name`              |
-| `ctx.sleep(duration)`                   | Pauses the flow for 5 seconds to 30 days. See [Sleeping](#sleeping)  |
-| `ctx.invoke(task, [args])`              | Starts a registered task as its own task run                         |
-| `ctx.waitForSignal(channelName)`        | Waits for a signal. See [Waiting for signals](#waiting-for-signals)  |
+| Call                                    | Description                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------- |
+| `ctx.step(name, fn, [args], { retry })` | Runs a plain function inline as the step `name`, retrying in-process          |
+| `ctx.step(name, fn, { retry })`         | Runs a zero-argument function inline as the step `name`                       |
+| `ctx.sleep(duration)`                   | Pauses the flow for 5 seconds to 30 days. See [Sleeping](#sleeping)           |
+| `ctx.invoke(task, [args])`              | Starts a registered task as its own task run                                  |
+| `ctx.invoke(flow, [args])`              | Starts a registered flow as a child flow run. See [Child flows](#child-flows) |
+| `ctx.waitForSignal(channelName)`        | Waits for a signal. See [Waiting for signals](#waiting-for-signals)           |
 
 Rules for flow code:
 - **Be deterministic.** A replay must make the same `ctx` calls in the same
@@ -215,6 +216,37 @@ Rules for flow code:
 - If a step fails for good, `ctx.step` throws a `StepError`, which you can
   catch; a replay rethrows the same error.
 - **Don't pass secrets through step inputs or outputs.** Render stores them.
+
+#### Child flows
+
+A flow can start another flow with `ctx.invoke`, the same way it starts a
+task. The child runs as its own flow run, with its own step history, and the
+parent waits for it only when it awaits the returned promise. If the child
+fails or is canceled, the promise rejects with a `StepError`. A replay of the
+parent reattaches to the same child run instead of starting a new one.
+
+```typescript
+const shipOrder = flow({ name: "shipOrder" }, async (ctx, orderId: string) => {
+  const label = await ctx.step("label", createLabel, [orderId]);
+  await ctx.sleep("1d");
+  return ctx.step("track", trackShipment, [label.id]);
+});
+
+flow({ name: "fulfillOrder" }, async (ctx, order: Order) => {
+  await ctx.step("charge", chargeCard, [order.id, order.total]);
+  return ctx.invoke(shipOrder, [order.id]);
+});
+```
+
+A plain task can't start a flow: `ctx.run` in a task takes only tasks.
+
+A flow's context exposes read-only lineage metadata:
+
+| Field                          | Description                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `ctx.metadata.flowRunId`       | This flow run's ID                                                             |
+| `ctx.metadata.rootFlowRunId`   | The top-level flow run's ID. Equals `flowRunId` for a top-level flow           |
+| `ctx.metadata.parentFlowRunId` | The ID of the flow run that invoked this one. `undefined` for a top-level flow |
 
 #### Sleeping
 
