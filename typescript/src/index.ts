@@ -40,6 +40,8 @@ export {
   type SandboxExecution,
   type SandboxExposedPort,
   SandboxesClient,
+  type SandboxFileOptions,
+  type SandboxFileStat,
   type SandboxGroup,
   type SandboxGroupListInput,
   type SandboxGroupWithCursor,

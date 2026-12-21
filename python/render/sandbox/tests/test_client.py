@@ -2369,3 +2369,106 @@ def test_rm_literal_paths_and_recursive(tmp_path, monkeypatch, recursive, sync):
         with pytest.raises(ValueError):
             remove(path)
     assert len(commands) == count
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_file_operations(tmp_path, monkeypatch, sync):
+    import shutil
+    import sys
+
+    from render.sandbox.client_sync import SyncSandboxClient
+
+    # The sandbox is Linux. On macOS use Homebrew's GNU tools for this test.
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for tool in ("stat", "find", "mv"):
+        executable = shutil.which(("g" if sys.platform == "darwin" else "") + tool)
+        if executable is None:
+            pytest.skip("GNU stat, find and mv are required")
+        (tools / tool).symlink_to(executable)
+    client = (SyncSandboxClient if sync else SandboxClient)(
+        AuthenticatedClient(base_url="https://api.render.com", token="test")
+    )
+    commands = []
+
+    def run(sandbox_id, command, *, owner_id):
+        assert sandbox_id == "sbx-test"
+        assert owner_id == "tea-test"
+        commands.append(command)
+        result = subprocess.run(  # noqa: S602 -- exercises SDK-generated commands against test files
+            command,
+            shell=True,
+            cwd=tmp_path,
+            env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]},
+            capture_output=True,
+            text=True,
+        )
+        yield SandboxExecOutput(stream="stdout", data=result.stdout)
+        yield SandboxExecOutput(stream="stderr", data=result.stderr)
+        yield SandboxExecExit(exit_code=result.returncode)
+
+    async def arun(*args, **kwargs):
+        for event in run(*args, **kwargs):
+            yield event
+
+    monkeypatch.setattr(client, "exec", run if sync else arun)
+
+    def call(method, *args):
+        result = getattr(client, method)("sbx-test", *args, owner_id="tea-test")
+        return result if sync else asyncio.run(result)
+
+    with pytest.raises(RenderError, match="exit code"):
+        call("stat", "-")
+    (tmp_path / "-").write_text("hello")
+    dash_info = call("stat", "-")
+    assert dash_info.type == "file"
+    assert dash_info.size == 5
+
+    folder = tmp_path / "-dir '$(touch injected)'\n雪"
+    folder.mkdir()
+    file = folder / ".hidden\n雪"
+    file.write_text("hello")
+    (folder / "nested").mkdir()
+    (folder / "broken").symlink_to("missing")
+    (tmp_path / "folder-link").symlink_to(folder, target_is_directory=True)
+    info = call("stat", str(file))
+    assert info.type == "file"
+    assert info.size == 5
+    assert info.mode & 0o170000 == 0o100000
+    assert int(info.modified_at.timestamp()) == int(file.stat().st_mtime)
+    assert call("stat", str(folder)).type == "directory"
+    assert call("stat", str(folder / "broken")).type == "symlink"
+    assert call("stat", "folder-link/").type == "symlink"
+    expected = {".hidden\n雪", "nested", "broken"}
+    assert set(call("listdir", folder.name)) == expected
+    assert set(call("listdir", "folder-link")) == expected
+    assert call("listdir", str(folder / "nested")) == []
+    destination = tmp_path / "-renamed '$(touch injected)'\n雪"
+    destination.write_text("old")
+    call("rename", str(file), destination.name)
+    assert not file.exists()
+    assert destination.read_text() == "hello"
+    with pytest.raises(RenderError, match="exit code"):
+        call("rename", destination.name, str(folder))
+    assert destination.is_file()
+    for method, args in [
+        ("stat", ["missing"]),
+        ("listdir", [destination.name]),
+        ("listdir", ["missing"]),
+        ("rename", ["missing", "new"]),
+    ]:
+        with pytest.raises(RenderError, match="exit code"):
+            call(method, *args)
+    count = len(commands)
+    for method, args in [
+        ("stat", [""]),
+        ("stat", ["bad\0path"]),
+        ("listdir", [""]),
+        ("listdir", ["bad\0path"]),
+        ("rename", ["", "new"]),
+        ("rename", ["old", "bad\0path"]),
+    ]:
+        with pytest.raises(ValueError):
+            call(method, *args)
+    assert len(commands) == count
+    assert not (tmp_path / "injected").exists()

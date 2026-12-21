@@ -9,8 +9,10 @@ import contextlib
 import os
 import re
 import shlex
+import stat as stat_module
 import warnings
 from collections.abc import Iterator, Mapping, Sequence
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from render.client.errors import RenderError
@@ -39,6 +41,7 @@ from render.sandbox.types import (
     SandboxExecEvent,
     SandboxExecExit,
     SandboxExecOutput,
+    SandboxFileStat,
     SandboxGroup,
     SandboxGroupList,
     SandboxList,
@@ -57,9 +60,16 @@ _IMAGE_ID_PATTERN = re.compile(r"sbb-[0-9a-v]{20}")
 
 # Aliased at module scope so annotations in SyncCredentialClient resolve the
 # builtin list, not the SyncCredentialClient.list method that shadows it.
+_FileNameList = list[str]
 _CredentialList = list[Credential]
 _ExposedPortList = list[ExposedPort]
 _CredentialVersionList = list[CredentialVersion]
+
+
+def _quote_file_path(path: str) -> str:
+    if not path or "\0" in path:
+        raise ValueError("path must be non-empty and contain no null bytes")
+    return shlex.quote(path)
 
 
 class SyncSandboxClient:
@@ -479,6 +489,124 @@ class SyncSandboxClient:
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         self.api.upload(sandbox_id, local_path, remote_path, resolved_owner_id)
+
+    def _file_command(self, sandbox_id: str, command: str, owner_id: str | None) -> str:
+        stdout = ""
+        stderr = ""
+        exit_code = None
+        for event in self.exec(sandbox_id, command, owner_id=owner_id):
+            if isinstance(event, SandboxExecOutput):
+                if event.stream == "stderr":
+                    stderr += event.data
+                else:
+                    stdout += event.data
+            elif isinstance(event, SandboxExecExit):
+                exit_code = event.exit_code
+        if exit_code != 0:
+            raise RenderError(
+                f"Sandbox file operation failed (exit code {exit_code}): {stderr.strip()}"
+            )
+        return stdout
+
+    def stat(
+        self, sandbox_id: str, path: str, *, owner_id: str | None = None
+    ) -> SandboxFileStat:
+        """Returns metadata without following the final symlink, including broken links.
+
+        Runs GNU stat through exec. Relative paths resolve in exec's initial
+        working directory. Trailing slashes are ignored so they do not cause
+        the final symlink to be followed.
+
+        Raises:
+            ValueError: path is empty or contains a null byte.
+            RenderError: stat fails or returns malformed metadata.
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxExecStreamError: The sandbox reports a terminal error.
+            SandboxExecError: The exec stream ends abnormally.
+        """
+        _quote_file_path(path)
+        path = path.rstrip("/") or "/"
+        # GNU stat treats a bare dash as stdin even after --.
+        quoted = _quote_file_path(path if path.startswith("/") else "./" + path)
+        output = self._file_command(
+            sandbox_id, f"stat --printf='%f %s %Y' -- {quoted}", owner_id
+        )
+        try:
+            mode_text, size_text, modified_text = output.split()
+            mode = int(mode_text, 16)
+            size = int(size_text)
+            modified_at = datetime.fromtimestamp(int(modified_text), timezone.utc)
+            if size < 0 or mode < 0 or mode > 0xFFFF:
+                raise ValueError("invalid file metadata")
+        except (ValueError, OverflowError, OSError) as exc:
+            raise RenderError("Sandbox stat returned malformed metadata") from exc
+        kind = "other"
+        if stat_module.S_ISREG(mode):
+            kind = "file"
+        elif stat_module.S_ISDIR(mode):
+            kind = "directory"
+        elif stat_module.S_ISLNK(mode):
+            kind = "symlink"
+        return SandboxFileStat(type=kind, size=size, mode=mode, modified_at=modified_at)
+
+    def listdir(
+        self, sandbox_id: str, path: str, *, owner_id: str | None = None
+    ) -> _FileNameList:
+        """Lists immediate entry names, including hidden entries, in unspecified order.
+
+        Runs GNU find through exec. The path must name a directory; a symlink
+        to a directory is followed. Relative paths resolve in exec's initial
+        working directory. Names containing newlines are preserved.
+
+        Raises:
+            ValueError: path is empty or contains a null byte.
+            RenderError: listing fails or returns malformed output.
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxExecStreamError: The sandbox reports a terminal error.
+            SandboxExecError: The exec stream ends abnormally.
+        """
+        _quote_file_path(path)
+        # Prefix relative paths so find cannot interpret one as an expression.
+        quoted = _quote_file_path(path if path.startswith("/") else "./" + path)
+        command = (
+            f"if [ -d {quoted} ]; then "
+            f"find -H {quoted} -mindepth 1 -maxdepth 1 -printf '%f\\0'; "
+            "else printf '%s\\n' 'Not a directory' >&2; exit 1; fi"
+        )
+        output = self._file_command(sandbox_id, command, owner_id)
+        if not output:
+            return []
+        if not output.endswith("\0"):
+            raise RenderError("Sandbox listdir returned malformed output")
+        return output[:-1].split("\0")
+
+    def rename(
+        self,
+        sandbox_id: str,
+        source: str,
+        destination: str,
+        *,
+        owner_id: str | None = None,
+    ) -> None:
+        """Moves a path to the exact destination, replacing a compatible existing path.
+
+        Runs GNU mv -T through exec. An existing destination directory is not
+        treated as a container. Parent directories must exist. Relative paths
+        resolve in exec's initial working directory. Cross-filesystem moves
+        may copy then remove the source and are not atomic.
+
+        Raises:
+            ValueError: either path is empty or contains a null byte.
+            RenderError: the move fails, including its stderr.
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxExecStreamError: The sandbox reports a terminal error.
+            SandboxExecError: The exec stream ends abnormally.
+        """
+        command = f"mv -T -- {_quote_file_path(source)} {_quote_file_path(destination)}"
+        self._file_command(sandbox_id, command, owner_id)
 
     def rm(
         self,

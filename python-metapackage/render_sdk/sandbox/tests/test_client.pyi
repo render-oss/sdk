@@ -95,6 +95,7 @@ from render.sandbox.tests.test_client import (
     test_exec_requires_owner_id as test_exec_requires_owner_id,
     test_exec_reuses_one_proxy_client_across_calls as test_exec_reuses_one_proxy_client_across_calls,
     test_exec_streams_from_the_proxy_uri as test_exec_streams_from_the_proxy_uri,
+    test_file_operations as test_file_operations,
     test_from_id_raises_not_found_on_404 as test_from_id_raises_not_found_on_404,
     test_from_id_returns_sandbox as test_from_id_returns_sandbox,
     test_from_id_wraps_non_json_error_response as test_from_id_wraps_non_json_error_response,

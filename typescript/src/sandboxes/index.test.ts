@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawnSync } from "node:child_process";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -3123,6 +3123,98 @@ describe("SandboxesClient", () => {
         RenderError,
       );
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("file operations", () => {
+    it("stats symlinks, lists unusual names, and renames exact paths", async () => {
+      const dir = await mkdtemp(join(tmpdir(), "sandbox-fs-"));
+      const tools = join(dir, "bin");
+      await mkdir(tools);
+      for (const tool of ["stat", "find", "mv"]) {
+        const name = process.platform === "darwin" ? `g${tool}` : tool;
+        const binary = execFileSync("which", [name], { encoding: "utf8" }).trim();
+        await symlink(binary, join(tools, tool));
+      }
+      const client = new SandboxesClient(mockApiClientWithConnectResponse(), "tea-test");
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        const { command } = JSON.parse(init?.body as string);
+        const result = spawnSync("bash", ["-c", command], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${tools}:${process.env.PATH}` },
+        });
+        return new Response(
+          sseStream([
+            `event: output\ndata: ${JSON.stringify({ stream: "stdout", data: result.stdout })}\n\n`,
+            `event: output\ndata: ${JSON.stringify({ stream: "stderr", data: result.stderr })}\n\n`,
+            `event: exit\ndata: ${JSON.stringify({ exit_code: result.status })}\n\n`,
+          ]),
+        );
+      });
+      try {
+        await expect(client.stat("sbx-123", "-")).rejects.toThrow("exit code");
+        await writeFile(join(dir, "-"), "hello");
+        const dashInfo = await client.stat("sbx-123", "-");
+        expect(dashInfo.type).toBe("file");
+        expect(dashInfo.size).toBe(5);
+        const name = "-dir '$(touch injected)'\n雪";
+        const folder = join(dir, name);
+        await mkdir(folder);
+        const file = join(folder, ".hidden\n雪");
+        await writeFile(file, "hello");
+        await mkdir(join(folder, "nested"));
+        await symlink("missing", join(folder, "broken"));
+        await symlink(folder, join(dir, "folder-link"));
+        const info = await client.stat("sbx-123", file);
+        expect(info.type).toBe("file");
+        expect(info.size).toBe(5);
+        expect(info.mode & 0o17_0000).toBe(0o10_0000);
+        expect(info.modifiedAt.getTime()).toBe(
+          Math.floor((await lstat(file)).mtimeMs / 1000) * 1000,
+        );
+        expect((await client.stat("sbx-123", folder)).type).toBe("directory");
+        expect((await client.stat("sbx-123", join(folder, "broken"))).type).toBe("symlink");
+        expect((await client.stat("sbx-123", "folder-link/")).type).toBe("symlink");
+        const expected = [".hidden\n雪", "nested", "broken"].sort();
+        expect((await client.listdir("sbx-123", name)).sort()).toEqual(expected);
+        expect((await client.listdir("sbx-123", "folder-link")).sort()).toEqual(expected);
+        expect(await client.listdir("sbx-123", join(folder, "nested"))).toEqual([]);
+        const destination = "-renamed '$(touch injected)'\n雪";
+        await writeFile(join(dir, destination), "old");
+        await client.rename("sbx-123", file, destination);
+        expect(await readFile(join(dir, destination), "utf8")).toBe("hello");
+        await expect(lstat(file)).rejects.toThrow();
+        await expect(client.rename("sbx-123", destination, folder)).rejects.toThrow("exit code");
+        await expect(client.stat("sbx-123", "missing")).rejects.toThrow("exit code");
+        await expect(client.listdir("sbx-123", destination)).rejects.toThrow("exit code");
+        await expect(client.listdir("sbx-123", "missing")).rejects.toThrow("exit code");
+        await expect(client.rename("sbx-123", "missing", "new")).rejects.toThrow("exit code");
+        fetchMock.mockClear();
+        for (const path of ["", "bad\0path"]) {
+          await expect(client.stat("sbx-123", path)).rejects.toBeInstanceOf(TypeError);
+          await expect(client.listdir("sbx-123", path)).rejects.toBeInstanceOf(TypeError);
+          await expect(client.rename("sbx-123", path, "new")).rejects.toBeInstanceOf(TypeError);
+          await expect(client.rename("sbx-123", "old", path)).rejects.toBeInstanceOf(TypeError);
+        }
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(await readdir(dir)).not.toContain("injected");
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.each(["stat", "listdir"] as const)("rejects malformed %s output", async (method) => {
+      const client = new SandboxesClient(mockApiClientWithConnectResponse(), "tea-test");
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        new Response(
+          sseStream([
+            'event: output\ndata: {"stream":"stdout","data":"invalid"}\n\n',
+            'event: exit\ndata: {"exit_code":0}\n\n',
+          ]),
+        ),
+      );
+      await expect(client[method]("sbx-123", "path")).rejects.toThrow("malformed");
     });
   });
 

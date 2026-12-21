@@ -52,6 +52,7 @@ __all__ = [
     "SandboxExecOutput",
     "SandboxExecStreamError",
     "SandboxFileNotFoundError",
+    "SandboxFileStat",
     "SandboxGroup",
     "SandboxGroupList",
     "SandboxGroupSuspendedError",

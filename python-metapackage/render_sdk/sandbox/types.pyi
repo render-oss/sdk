@@ -19,6 +19,7 @@ from render.sandbox.types import (
     SandboxExecEvent as SandboxExecEvent,
     SandboxExecExit as SandboxExecExit,
     SandboxExecOutput as SandboxExecOutput,
+    SandboxFileStat as SandboxFileStat,
     SandboxGroup as SandboxGroup,
     SandboxGroupList as SandboxGroupList,
     SandboxList as SandboxList,

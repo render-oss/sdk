@@ -17,6 +17,21 @@ SandboxPlan = Literal[
 
 
 @dataclass
+class SandboxFileStat:
+    """Metadata for a sandbox path, without following its final symlink.
+
+    mode contains Unix permission and file-type bits. size is in bytes and
+    modified_at has whole-second precision. type is file, directory, symlink,
+    or other.
+    """
+
+    type: str
+    size: int
+    mode: int
+    modified_at: datetime
+
+
+@dataclass
 class EgressRule:
     """A destination a sandbox under an ``allow-list`` network policy may reach.
 

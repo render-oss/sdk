@@ -129,6 +129,23 @@ export type SandboxExecEvent =
   | ({ type: "output" } & SandboxExecOutputEvent)
   | ({ type: "exit" } & SandboxExecExitEvent);
 
+/** Metadata for a sandbox path, without following its final symlink. */
+export type SandboxFileStat = {
+  type: "file" | "directory" | "symlink" | "other";
+  /** Size in bytes. */
+  size: number;
+  /** Unix permission and file-type bits. */
+  mode: number;
+  /** Modification time with whole-second precision. */
+  modifiedAt: Date;
+};
+
+export type SandboxFileOptions = {
+  ownerId?: `tea-${string}`;
+  /** Aborts the request. The command may continue running. */
+  signal?: AbortSignal;
+};
+
 /** Options for removing a sandbox path. */
 export type SandboxRmOptions = {
   /** Removes a directory and its contents. Defaults to false. */
@@ -1257,6 +1274,16 @@ export class SandboxCredentialsClient {
   }
 }
 
+const TRAILING_PATH_SLASHES = /\/+$/;
+const FILE_STAT_OUTPUT = /^([0-9a-fA-F]+) ([0-9]+) (-?[0-9]+)$/;
+
+function quoteFilePath(path: string): string {
+  if (!path || path.includes("\0")) {
+    throw new TypeError("path must be non-empty and contain no null bytes");
+  }
+  return `'${path.replace(/'/g, "'\\''")}'`;
+}
+
 /**
  * Creates and operates sandboxes. Reach it as `render.sandboxes`.
  *
@@ -1958,6 +1985,121 @@ export class SandboxesClient {
     return Object.assign(promise, {
       result: () => promise.then((execution) => execution.result()),
     });
+  }
+
+  private async fileCommand(
+    sandboxId: string,
+    command: string,
+    options: SandboxFileOptions,
+  ): Promise<string> {
+    const { stdout, stderr, exitCode } = await this.exec(
+      sandboxId,
+      command,
+      options.ownerId,
+      options.signal,
+    ).result();
+    if (exitCode !== 0) {
+      throw new RenderError(
+        `Sandbox file operation failed (exit code ${exitCode}): ${stderr.trim()}`,
+      );
+    }
+    return stdout;
+  }
+
+  /**
+   * Returns metadata without following the final symlink, including broken links.
+   * Runs GNU stat through exec. Relative paths resolve in exec's initial working directory.
+   * Trailing slashes are ignored so they do not cause the final symlink to be followed.
+   * @throws TypeError if path is empty or contains a null byte.
+   * @throws RenderError if stat fails or returns malformed metadata.
+   * @throws SandboxNotFoundError if the sandbox does not exist.
+   * @throws SandboxEndedError if the sandbox is terminated or errored.
+   * @throws SandboxExecStreamError if the sandbox reports a terminal error.
+   * @throws AbortError if the request is aborted.
+   */
+  async stat(
+    sandboxId: string,
+    path: string,
+    options: SandboxFileOptions = {},
+  ): Promise<SandboxFileStat> {
+    quoteFilePath(path);
+    const trimmed = path.replace(TRAILING_PATH_SLASHES, "") || "/";
+    // GNU stat treats a bare dash as stdin even after --.
+    const quoted = quoteFilePath(trimmed.startsWith("/") ? trimmed : `./${trimmed}`);
+    const output = await this.fileCommand(
+      sandboxId,
+      `stat --printf='%f %s %Y' -- ${quoted}`,
+      options,
+    );
+    const match = FILE_STAT_OUTPUT.exec(output);
+    if (!match) throw new RenderError("Sandbox stat returned malformed metadata");
+    const mode = Number.parseInt(match[1], 16);
+    const size = Number(match[2]);
+    const modifiedAt = new Date(Number(match[3]) * 1000);
+    if (mode > 0xff_ff || !Number.isSafeInteger(size) || !Number.isFinite(modifiedAt.getTime())) {
+      throw new RenderError("Sandbox stat returned malformed metadata");
+    }
+    const kind = mode & 0xf0_00;
+    const type =
+      kind === 0x80_00
+        ? "file"
+        : kind === 0x40_00
+          ? "directory"
+          : kind === 0xa0_00
+            ? "symlink"
+            : "other";
+    return { type, mode, size, modifiedAt };
+  }
+
+  /**
+   * Lists immediate entry names, including hidden entries, in unspecified order.
+   * Runs GNU find through exec. The path must name a directory; a symlink to a directory is
+   * followed. Relative paths resolve in exec's initial working directory. Names containing
+   * newlines are preserved.
+   * @throws TypeError if path is empty or contains a null byte.
+   * @throws RenderError if listing fails or returns malformed output.
+   * @throws SandboxNotFoundError if the sandbox does not exist.
+   * @throws SandboxEndedError if the sandbox is terminated or errored.
+   * @throws SandboxExecStreamError if the sandbox reports a terminal error.
+   * @throws AbortError if the request is aborted.
+   */
+  async listdir(
+    sandboxId: string,
+    path: string,
+    options: SandboxFileOptions = {},
+  ): Promise<string[]> {
+    quoteFilePath(path);
+    const quoted = quoteFilePath(path.startsWith("/") ? path : `./${path}`);
+    const command = `if [ -d ${quoted} ]; then find -H ${quoted} -mindepth 1 -maxdepth 1 -printf '%f\\0'; else printf '%s\\n' 'Not a directory' >&2; exit 1; fi`;
+    const output = await this.fileCommand(sandboxId, command, options);
+    if (!output) return [];
+    if (!output.endsWith("\0")) throw new RenderError("Sandbox listdir returned malformed output");
+    return output.slice(0, -1).split("\0");
+  }
+
+  /**
+   * Moves a path to the exact destination, replacing a compatible existing path.
+   * Runs GNU mv -T through exec. An existing destination directory is not treated as a
+   * container. Parent directories must exist. Relative paths resolve in exec's initial
+   * working directory. Cross-filesystem moves may copy then remove the source and are not atomic.
+   * @throws TypeError if either path is empty or contains a null byte.
+   * @throws RenderError if the move fails, including its stderr.
+   * @throws SandboxNotFoundError if the sandbox does not exist.
+   * @throws SandboxEndedError if the sandbox is terminated or errored.
+   * @throws SandboxExecStreamError if the sandbox reports a terminal error.
+   * @throws AbortError if the request is aborted.
+   */
+  async rename(
+    sandboxId: string,
+    source: string,
+    destination: string,
+    options: SandboxFileOptions = {},
+  ): Promise<void> {
+    await this.fileCommand(
+      sandboxId,
+      `mv -T -- ${quoteFilePath(source)} ${quoteFilePath(destination)}`,
+      options,
+    );
   }
 
   /**
