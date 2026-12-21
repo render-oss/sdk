@@ -3,7 +3,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { canonicalJson } from "../encoding.js";
+import { canonicalJson, decodeArgs, decodeOutput } from "../encoding.js";
 import { TaskExecutor, UnreportedError } from "../executor.js";
 import { flow } from "../flow.js";
 import { TaskRegistry } from "../registry.js";
@@ -23,7 +23,7 @@ import type {
   WaitTargetsResponse,
 } from "../types.js";
 import { UDSClient } from "../uds.js";
-import { requireZstd } from "../zstd.js";
+import { requireZstd, zstd } from "../zstd.js";
 import { parseDuration, toDurationMs } from "./duration.js";
 import { FlowFailedError, StepError } from "./errors.js";
 
@@ -32,6 +32,26 @@ vi.mock("../zstd.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../zstd.js")>();
   return { ...actual, requireZstd: vi.fn(actual.requireZstd) };
 });
+
+/**
+ * Checks a step payload as renderd does: a json_zstd payload is one frame
+ * that declares its content size, and a size given must match the value.
+ */
+function checkPayload(data: string | undefined, serializer = 1, size?: number): void {
+  if (data === undefined) return;
+  const bytes = Buffer.from(data, "base64");
+  let length = bytes.length;
+  if (serializer === 2) {
+    const descriptor = bytes[4] ?? 0;
+    if (descriptor >> 6 === 0 && (descriptor & 0x20) === 0) {
+      throw new Error("json_zstd frame doesn't declare its content size");
+    }
+    length = zstd().decompress(bytes).length;
+  }
+  if (size !== undefined && size !== length) {
+    throw new Error(`payload size ${size} doesn't match its ${length} bytes`);
+  }
+}
 
 /** Answers 200 with no body, as renderd's /step-sleep does. */
 const EMPTY_BODY = Symbol("empty body");
@@ -352,11 +372,13 @@ class FakeDurableServer {
     if (row) {
       return { applied: false, step: row };
     }
+    checkPayload(body.input, body.input_serializer, body.input_size);
     this.record({
       ...this.base(body, now),
       type: "inline",
       task_name: body.task_name,
       input: body.input,
+      input_serializer: body.input_serializer,
     });
     return { applied: true };
   }
@@ -433,7 +455,11 @@ class FakeDurableServer {
     row.workflow_attempt = this.attempt;
     row.completed_at = outcome.completed_at;
     row.completion_batch = body.completion_batch;
-    if (outcome.output?.data !== undefined) row.output = outcome.output.data;
+    if (outcome.output?.data !== undefined) {
+      checkPayload(outcome.output.data, outcome.output.serializer, outcome.output.size);
+      row.output = outcome.output.data;
+      row.output_serializer = outcome.output.serializer;
+    }
     return { applied: true };
   }
 }
@@ -543,6 +569,54 @@ describe("workflow", () => {
       expect(calls).toBe(1);
       expect(server.output()).toEqual([10, 11, { flowRunId: "trn-wf", rootFlowRunId: "trn-wf" }]);
       expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("compresses a step input and output of 1 KiB or more, and replays them", async () => {
+      const big = "x".repeat(2000);
+      const echo = vi.fn((value: string) => value);
+      flow({ name: "wf" }, (ctx) => ctx.step("echo", echo, [big]));
+      await serve("wf");
+      const size = Buffer.byteLength(JSON.stringify([big]));
+
+      await server.execute();
+      expect(server.output()).toBe(big);
+      const [start] = server.inline("start");
+      expect([start?.input_serializer, start?.input_size]).toEqual([2, size]);
+      expect(decodeArgs(start?.input, start?.input_serializer)).toEqual([big]);
+      const output = server.inline("complete")[0]?.outcome.output;
+      expect([output?.serializer, output?.size]).toEqual([2, size]);
+      expect(decodeOutput(output?.data, output?.serializer)).toBe(big);
+
+      await server.execute();
+      expect(server.output()).toBe(big);
+      expect(echo).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a step input and output under 1 KiB as JSON, with their size", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("echo", (value: string) => value, ["small"]));
+      await serve("wf");
+      await server.execute();
+      const [start] = server.inline("start");
+      expect([start?.input_serializer, start?.input_size]).toEqual([1, 9]);
+      expect(server.inline("complete")[0]?.outcome.output).toEqual({
+        serializer: 1,
+        data: b64(["small"]),
+        size: 9,
+      });
+    });
+
+    it("keeps a large step error as JSON", async () => {
+      flow({ name: "wf" }, (ctx) =>
+        ctx.step("fail", () => {
+          throw new Error("x".repeat(2000));
+        }),
+      );
+      await serve("wf");
+      await server.execute();
+      const error = server.inline("complete")[0]?.outcome.final_attempt?.error;
+      expect(error?.serializer).toBe(1);
+      expect(error?.size).toBeUndefined();
+      expect(unb64(error?.data ?? "")).toMatchObject({ message: "x".repeat(2000) });
     });
 
     it("returns what a replay would, not the live value", async () => {
@@ -1498,6 +1572,15 @@ describe("workflow", () => {
           unb64(r.body.input),
           r.body.idempotency_key,
         ]);
+    it("sends a large task input as JSON", async () => {
+      const big = "x".repeat(2000);
+      const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);
+      flow({ name: "wf" }, (ctx) => ctx.invoke(invoice, [big]));
+      await serve("wf");
+      await server.execute();
+      expect(subtasks()).toEqual([[{ seq: 0 }, "invoice", [big], undefined]]);
+    });
+
     describe("starting", () => {
       it("starts the task, waits for its result and memoizes it on replay", async () => {
         const invoice = task({ name: "invoice" }, (_ctx, id: string) => id);

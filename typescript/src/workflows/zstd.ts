@@ -4,23 +4,42 @@ import { FlowFailedError } from "./durable/errors.js";
 
 /** Compresses and decompresses the json_zstd step payloads. */
 export interface ZstdCodec {
+  /** Writes one frame that declares its uncompressed size. */
+  compress(raw: Uint8Array): Uint8Array;
   decompress(frame: Uint8Array): Uint8Array;
 }
 
+// Only the encoder uses the level: any zstd decoder reads frames written at any
+// level, so it can change without breaking the replay of older history.
+const ZSTD_LEVEL = 3;
+
 /** The zstd that node:zlib has from Node.js 22.15 and 23.8, and in Bun. */
 interface ZlibZstd {
+  zstdCompressSync?: (raw: Uint8Array, options: { params: Record<number, number> }) => Buffer;
   zstdDecompressSync?: (frame: Uint8Array) => Buffer;
+  constants: Record<string, number>;
 }
 
 /** The zstd built into the runtime, if it has one. */
 export function builtinZstd(): ZstdCodec | undefined {
   // Read at call time: @types/node 20 doesn't declare zstd, and older
   // runtimes don't have it.
-  const { zstdDecompressSync } = zlib as unknown as ZlibZstd;
-  if (!zstdDecompressSync) {
+  const { zstdCompressSync, zstdDecompressSync, constants } = zlib as unknown as ZlibZstd;
+  if (!zstdCompressSync || !zstdDecompressSync) {
     return undefined;
   }
-  return { decompress: (frame) => zstdDecompressSync(frame) };
+  // renderd reads the uncompressed size from the frame header and rejects a
+  // frame without one, so always write it rather than rely on the default.
+  // One-shot compression writes the whole value as a single frame, which the
+  // header's size then covers.
+  const params = {
+    [constants.ZSTD_c_compressionLevel as number]: ZSTD_LEVEL,
+    [constants.ZSTD_c_contentSizeFlag as number]: 1,
+  };
+  return {
+    compress: (raw) => zstdCompressSync(raw, { params }),
+    decompress: (frame) => zstdDecompressSync(frame),
+  };
 }
 
 /** zstd compiled to WebAssembly, for runtimes without a built-in one. */
@@ -30,7 +49,11 @@ export async function wasmZstd(): Promise<ZstdCodec> {
   // rejects such frames, so step history never holds one.
   const wasm = await import("@bokuweb/zstd-wasm");
   await wasm.init();
-  return { decompress: (frame) => wasm.decompress(frame) };
+  return {
+    // ZSTD_compress, one-shot, always writes the content size.
+    compress: (raw) => wasm.compress(raw, ZSTD_LEVEL),
+    decompress: (frame) => wasm.decompress(frame),
+  };
 }
 
 const ZSTD_LOADERS = [async () => builtinZstd(), wasmZstd];

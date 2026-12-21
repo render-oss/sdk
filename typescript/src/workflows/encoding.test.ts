@@ -1,5 +1,12 @@
 import { FlowFailedError } from "./durable/errors.js";
-import { decodeArgs, decodeOutput, encodeArgs, encodeOutput } from "./encoding.js";
+import {
+  decodeArgs,
+  decodeOutput,
+  encodeArgs,
+  encodeOutput,
+  MIN_COMPRESSED_BYTES,
+  stepPayload,
+} from "./encoding.js";
 import { requireZstd } from "./zstd.js";
 
 describe("non-strict encoding", () => {
@@ -53,5 +60,37 @@ describe("step payload serializers", () => {
   it("fails the flow for a json_zstd payload that isn't a zstd frame", () => {
     expect(() => decodeOutput(JSON_PAYLOAD, 2)).toThrow(FlowFailedError);
     expect(() => decodeOutput(JSON_PAYLOAD, 2)).toThrow("invalid json_zstd step payload");
+  });
+});
+
+describe("stepPayload", () => {
+  beforeAll(() => requireZstd());
+
+  /** The base64 of a JSON array whose encoding is exactly `bytes` long. */
+  const ofLength = (bytes: number, char = "x") => {
+    const wire = encodeArgs([char.repeat((bytes - 4) / Buffer.byteLength(char))]);
+    expect(Buffer.from(wire, "base64").length).toBe(bytes);
+    return wire;
+  };
+
+  it("keeps a value under 1 KiB as JSON", () => {
+    const wire = ofLength(MIN_COMPRESSED_BYTES - 1);
+    expect(stepPayload(wire)).toEqual({ serializer: 1, data: wire, size: 1023 });
+  });
+
+  it.each([
+    ["at 1 KiB", ofLength(MIN_COMPRESSED_BYTES), 1024],
+    ["above 1 KiB", ofLength(4000), 4000],
+    // 510 two-byte characters: 514 UTF-16 code units, but 1024 bytes.
+    ["measured in UTF-8 bytes", ofLength(1024, "é"), 1024],
+  ])("compresses a value %s", (_, wire, size) => {
+    const payload = stepPayload(wire);
+    expect(payload.serializer).toBe(2);
+    expect(payload.size).toBe(size);
+    expect(decodeArgs(payload.data, payload.serializer)).toEqual(decodeArgs(wire));
+  });
+
+  it("leaves out an empty value", () => {
+    expect(stepPayload("")).toEqual({ serializer: 1 });
   });
 });

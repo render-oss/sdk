@@ -7,6 +7,7 @@
  */
 
 import { FlowFailedError } from "./durable/errors.js";
+import type { Payload } from "./types.js";
 import { zstd } from "./zstd.js";
 
 /** How a step history payload is encoded, as the step-history proto numbers it. */
@@ -15,6 +16,28 @@ export const Serializer = {
   /** JSON compressed with zstd. */
   JSON_ZSTD: 2,
 } as const;
+
+// Smaller values stay plain JSON. Below about 1 KiB zstd saves a few hundred
+// bytes at most, and a value too small or too random to compress comes out
+// larger than it went in.
+export const MIN_COMPRESSED_BYTES = 1024;
+
+/** An inline step's encoded input or output, compressed if it's large. */
+export function stepPayload(wire: string): Payload {
+  if (!wire) {
+    return { serializer: Serializer.JSON };
+  }
+  // Measured in bytes of JSON, not characters.
+  const raw = Buffer.from(wire, "base64");
+  if (raw.length < MIN_COMPRESSED_BYTES) {
+    return { serializer: Serializer.JSON, data: wire, size: raw.length };
+  }
+  return {
+    serializer: Serializer.JSON_ZSTD,
+    data: Buffer.from(zstd().compress(raw)).toString("base64"),
+    size: raw.length,
+  };
+}
 
 /** The JSON text of a base64 payload, decompressed if its serializer says so. */
 function payloadJson(data: string, serializer: number | undefined): string {

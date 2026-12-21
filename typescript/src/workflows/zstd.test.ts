@@ -7,6 +7,15 @@ const PYTHON_JSON = JSON.stringify(["ab".repeat(600)]);
 // Written by Python's compression.zstd with its defaults.
 const PYTHON_DEFAULT_FRAME = "KLUv/SAKUQAAWyJjaF8xMjMiXQ==";
 
+/**
+ * Whether a frame's header declares its content size: a Frame_Content_Size
+ * flag, or the single-segment flag, which implies one.
+ */
+function declaredContentSize(frame: Uint8Array): boolean {
+  const descriptor = frame[4] ?? 0;
+  return descriptor >> 6 !== 0 || (descriptor & 0x20) !== 0;
+}
+
 const codecs: [string, () => Promise<ZstdCodec | undefined>][] = [
   ["node:zlib", async () => builtinZstd()],
   ["the WASM fallback", wasmZstd],
@@ -24,12 +33,12 @@ describe.each(codecs)("%s", (_, load) => {
   });
 
   // Node before 22.15 has no built-in zstd, so only the fallback runs there.
-  const itHasCodec = (name: string, fn: () => void) =>
-    it(name, (ctx) => {
+  const itHasCodec = (name: string, fn: () => void | Promise<void>) =>
+    it(name, async (ctx) => {
       if (!codec) {
         ctx.skip();
       }
-      fn();
+      await fn();
     });
 
   itHasCodec("reads frames from the Python SDK", () => {
@@ -41,6 +50,22 @@ describe.each(codecs)("%s", (_, load) => {
     ).toBe('["ch_123"]');
   });
 
+  itHasCodec(
+    "writes one frame that declares its content size, which any decoder reads",
+    async () => {
+      const raw = Buffer.from(PYTHON_JSON);
+      const frame = codec.compress(raw);
+      expect(declaredContentSize(frame)).toBe(true);
+      expect(Buffer.from(codec.decompress(frame)).toString()).toBe(PYTHON_JSON);
+      // Every codec here reads it, standing in for renderd and the Python SDK.
+      for (const reader of [builtinZstd(), await wasmZstd()]) {
+        if (reader) {
+          expect(Buffer.from(reader.decompress(frame)).toString()).toBe(PYTHON_JSON);
+        }
+      }
+    },
+  );
+
   itHasCodec("rejects data that isn't a zstd frame", () => {
     expect(() => codec.decompress(Buffer.from("not zstd"))).toThrow();
   });
@@ -48,7 +73,7 @@ describe.each(codecs)("%s", (_, load) => {
 
 describe("loadZstd", () => {
   it("prefers the first codec that loads", async () => {
-    const first: ZstdCodec = { decompress: (data) => data };
+    const first: ZstdCodec = { compress: (data) => data, decompress: (data) => data };
     const second = vi.fn();
     expect(await loadZstd([async () => undefined, async () => first, second])).toBe(first);
     expect(second).not.toHaveBeenCalled();

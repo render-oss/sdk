@@ -1,7 +1,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { RenderError } from "../../errors.js";
-import { canonicalJson, decodeArgs, encodeArgs, encodeOutput, Serializer } from "../encoding.js";
+import {
+  canonicalJson,
+  decodeArgs,
+  encodeArgs,
+  encodeOutput,
+  Serializer,
+  stepPayload,
+} from "../encoding.js";
 import { TaskRegistry } from "../registry.js";
 import type {
   FlowContext,
@@ -40,6 +47,7 @@ const SIGNAL_CHANNEL_RE = /^[A-Za-z0-9 ._-]{1,128}$/;
 /** A recorded outcome: an output, or an error to rethrow. */
 interface Outcome {
   output?: string;
+  output_serializer?: number;
   error?: WireStepError;
 }
 
@@ -368,10 +376,13 @@ export class DurableFlowContext implements FlowContext {
     retry: Retry | undefined,
   ): Promise<Resolved> {
     if (!recorded) {
+      const payload = stepPayload(input);
       const started = await this.udsClient.stepStart({
         step_key: ref,
         task_name: name,
-        input,
+        input: payload.data,
+        input_serializer: payload.serializer,
+        input_size: payload.size,
         started_at: new Date().toISOString(),
       });
       if (!started.applied && started.step) {
@@ -465,11 +476,12 @@ export class DurableFlowContext implements FlowContext {
           error: StepError.serialize(error),
         });
       }
+      const payload = stepPayload(output);
       return this.completeInline(
         ref,
         name,
-        { completed_at: new Date().toISOString(), output: jsonPayload(output) },
-        { output },
+        { completed_at: new Date().toISOString(), output: payload },
+        { output: payload.data, output_serializer: payload.serializer },
       );
     }
   }
