@@ -18,6 +18,8 @@ from render.sandbox.client_sync import (
     Sandbox as Sandbox,
     SandboxCreateWaitError as SandboxCreateWaitError,
     SandboxExecEvent as SandboxExecEvent,
+    SandboxExecExit as SandboxExecExit,
+    SandboxExecOutput as SandboxExecOutput,
     SandboxGroup as SandboxGroup,
     SandboxGroupList as SandboxGroupList,
     SandboxList as SandboxList,

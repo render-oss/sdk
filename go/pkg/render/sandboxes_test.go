@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -1573,4 +1574,66 @@ func TestSandboxGetExecutionNotFound(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusNotFound, apiErr.StatusCode)
 	require.Equal(t, "req-get", apiErr.RequestID)
+}
+
+func TestSandboxRm(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprint(recursive), func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "-a 'quoted' $(touch injected); *\nfile")
+			require.NoError(t, os.Mkdir(target, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(target, "child"), []byte("data"), 0600))
+			requests := 0
+			client := newSandboxTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				var body struct {
+					Command string `json:"command"`
+				}
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				cmd := exec.Command("bash", "-c", body.Command)
+				cmd.Dir = dir
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				err := cmd.Run()
+				code := 0
+				if err != nil {
+					var exit *exec.ExitError
+					require.ErrorAs(t, err, &exit)
+					code = exit.ExitCode()
+				}
+				data, err := json.Marshal(map[string]string{"stream": "stderr", "data": stderr.String()})
+				require.NoError(t, err)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "event: output\ndata: %s\n\nevent: exit\ndata: {\"exit_code\":%d}\n\n", data, code)
+			})
+			ctx := context.Background()
+			var opts *SandboxRmOptions
+			if recursive {
+				opts = &SandboxRmOptions{Recursive: true}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "-file"), []byte("data"), 0600))
+			require.NoError(t, client.Rm(ctx, "sbx-1", "-file", nil))
+			require.NoFileExists(t, filepath.Join(dir, "-file"))
+			require.NoError(t, os.Symlink(target, filepath.Join(dir, "link")))
+			require.NoError(t, client.Rm(ctx, "sbx-1", "link", &SandboxRmOptions{Recursive: true}))
+			require.FileExists(t, filepath.Join(target, "child"))
+			_, linkErr := os.Lstat(filepath.Join(dir, "link"))
+			require.ErrorIs(t, linkErr, os.ErrNotExist)
+			err := client.Rm(ctx, "sbx-1", filepath.Base(target), opts)
+			if recursive {
+				require.NoError(t, err)
+				require.NoDirExists(t, target)
+			} else {
+				require.ErrorIs(t, err, ErrSandboxExec)
+				require.DirExists(t, target)
+			}
+			require.NoFileExists(t, filepath.Join(dir, "injected"))
+			require.ErrorIs(t, client.Rm(ctx, "sbx-1", filepath.Join(dir, "missing"), nil), ErrSandboxExec)
+			count := requests
+			for _, path := range []string{"", "bad\x00path"} {
+				require.ErrorIs(t, client.Rm(ctx, "sbx-1", path, nil), ErrSandboxExec)
+			}
+			require.Equal(t, count, requests)
+		})
+	}
 }

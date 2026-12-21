@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -3122,6 +3123,54 @@ describe("SandboxesClient", () => {
         RenderError,
       );
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("rm", () => {
+    it.each([false, true])("treats paths literally with recursive=%s", async (recursive) => {
+      const dir = await mkdtemp(join(tmpdir(), "sandbox-rm-"));
+      const target = join(dir, "-a 'quoted' $(touch injected); *\nfile");
+      const { mkdir, symlink } = await import("node:fs/promises");
+      await mkdir(target);
+      await writeFile(join(target, "child"), "data");
+      const client = new SandboxesClient(mockApiClientWithConnectResponse(), "tea-test");
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+        const { command } = JSON.parse(init?.body as string);
+        const result = spawnSync("bash", ["-c", command], { cwd: dir, encoding: "utf8" });
+        return new Response(
+          sseStream([
+            `event: output\ndata: ${JSON.stringify({ stream: "stderr", data: result.stderr })}\n\n`,
+            `event: exit\ndata: ${JSON.stringify({ exit_code: result.status })}\n\n`,
+          ]),
+        );
+      });
+      try {
+        await writeFile(join(dir, "-file"), "data");
+        await client.rm("sbx-123", "-file");
+        await symlink(target, join(dir, "link"));
+        await client.rm("sbx-123", "link", { recursive: true });
+        expect(await readFile(join(target, "child"), "utf8")).toBe("data");
+        if (recursive) {
+          await client.rm("sbx-123", target.slice(dir.length + 1), {
+            recursive,
+            ownerId: "tea-test",
+          });
+          expect(await readdir(dir)).toEqual([]);
+        } else {
+          await expect(client.rm("sbx-123", target.slice(dir.length + 1))).rejects.toThrow(
+            "exit code",
+          );
+          expect(await readdir(dir)).toEqual([target.slice(dir.length + 1)]);
+        }
+        await expect(client.rm("sbx-123", join(dir, "missing"))).rejects.toThrow("exit code");
+        fetchMock.mockClear();
+        for (const path of ["", "bad\0path"]) {
+          await expect(client.rm("sbx-123", path)).rejects.toBeInstanceOf(TypeError);
+        }
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     });
   });
 

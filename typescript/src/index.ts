@@ -61,6 +61,7 @@ export {
   type SandboxProcessSignal,
   type SandboxRegistryCredential,
   type SandboxRegistryCredentials,
+  type SandboxRmOptions,
   type SandboxSharedFilesystem,
   type SandboxSnapshot,
   type SandboxSnapshotCreateInput,

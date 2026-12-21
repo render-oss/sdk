@@ -118,6 +118,7 @@ from render.sandbox.tests.test_client import (
     test_mint_run_token_requests_the_token_endpoint as test_mint_run_token_requests_the_token_endpoint,
     test_proxy_client_is_rebuilt_for_a_new_event_loop as test_proxy_client_is_rebuilt_for_a_new_event_loop,
     test_render_async_exposes_sandboxes as test_render_async_exposes_sandboxes,
+    test_rm_literal_paths_and_recursive as test_rm_literal_paths_and_recursive,
     test_set_default_group_raises_client_error_for_an_unknown_conflict_code as test_set_default_group_raises_client_error_for_an_unknown_conflict_code,
     test_set_default_group_returns_the_default_group as test_set_default_group_returns_the_default_group,
     test_set_group_environment as test_set_group_environment,

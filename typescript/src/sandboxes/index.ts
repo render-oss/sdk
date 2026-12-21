@@ -129,6 +129,14 @@ export type SandboxExecEvent =
   | ({ type: "output" } & SandboxExecOutputEvent)
   | ({ type: "exit" } & SandboxExecExitEvent);
 
+/** Options for removing a sandbox path. */
+export type SandboxRmOptions = {
+  /** Removes a directory and its contents. Defaults to false. */
+  recursive?: boolean;
+  ownerId?: `tea-${string}`;
+  signal?: AbortSignal;
+};
+
 /** The collected output of a finished exec. */
 export type SandboxExecResult = {
   stdout: string;
@@ -1950,6 +1958,37 @@ export class SandboxesClient {
     return Object.assign(promise, {
       result: () => promise.then((execution) => execution.result()),
     });
+  }
+
+  /**
+   * Removes a file, or a directory and its contents when recursive is true.
+   * Runs rm through exec and waits for it to finish. Paths are literal, with relative paths
+   * resolved in exec's initial working directory. Missing paths fail. Directories require
+   * recursive: true. Removal is not atomic: an error can leave a directory partially removed.
+   * @throws TypeError if path is empty or contains a null byte.
+   * @throws RenderError if rm exits unsuccessfully, including its stderr, or the exec stream ends abnormally.
+   * @throws SandboxNotFoundError if the sandbox does not exist.
+   * @throws SandboxEndedError if the sandbox is terminated or errored.
+   * @throws SandboxExecStreamError if the sandbox reports a terminal error.
+   * @throws AbortError if the request is aborted. The command may continue running.
+   */
+  async rm(sandboxId: string, path: string, options: SandboxRmOptions = {}): Promise<void> {
+    if (!path || path.includes("\0")) {
+      throw new TypeError("path must be non-empty and contain no null bytes");
+    }
+    const quoted = `'${path.replace(/'/g, "'\\''")}'`;
+    const command = `rm ${options.recursive ? "-r " : ""}-- ${quoted}`;
+    const { exitCode, stderr } = await this.exec(
+      sandboxId,
+      command,
+      options.ownerId,
+      options.signal,
+    ).result();
+    if (exitCode !== 0) {
+      throw new RenderError(
+        `Failed to remove sandbox path ${JSON.stringify(path)} (exit code ${exitCode}): ${stderr.trim()}`,
+      );
+    }
   }
 
   private async openExec(

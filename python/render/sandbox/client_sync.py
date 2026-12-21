@@ -8,6 +8,7 @@ import asyncio
 import contextlib
 import os
 import re
+import shlex
 import warnings
 from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING
@@ -36,6 +37,8 @@ from render.sandbox.types import (
     RegistryCredentials,
     Sandbox,
     SandboxExecEvent,
+    SandboxExecExit,
+    SandboxExecOutput,
     SandboxGroup,
     SandboxGroupList,
     SandboxList,
@@ -476,6 +479,42 @@ class SyncSandboxClient:
         """
         resolved_owner_id = self._resolve_owner_id(owner_id)
         self.api.upload(sandbox_id, local_path, remote_path, resolved_owner_id)
+
+    def rm(
+        self,
+        sandbox_id: str,
+        path: str,
+        *,
+        recursive: bool = False,
+        owner_id: str | None = None,
+    ) -> None:
+        """Removes a file, or a directory and its contents when recursive is True.
+
+        Runs rm through exec and waits for it to finish. Paths are literal, with
+        relative paths resolved in exec's initial working directory. Missing
+        paths fail. Directories require recursive=True. Removal is not atomic:
+        an error can leave a directory partially removed.
+
+        Raises:
+            ValueError: path is empty or contains a null byte.
+            RenderError: rm exits unsuccessfully, including its stderr.
+            SandboxNotFoundError: The sandbox does not exist.
+            SandboxEndedError: The sandbox is terminated or errored.
+            SandboxExecStreamError: The sandbox reports a terminal error.
+            SandboxExecError: The exec stream ends abnormally.
+        """
+        if not path or "\0" in path:
+            raise ValueError("path must be non-empty and contain no null bytes")
+        command = "rm " + ("-r " if recursive else "") + "-- " + shlex.quote(path)
+        stderr = ""
+        for event in self.exec(sandbox_id, command, owner_id=owner_id):
+            if isinstance(event, SandboxExecOutput) and event.stream == "stderr":
+                stderr += event.data
+            elif isinstance(event, SandboxExecExit) and event.exit_code != 0:
+                raise RenderError(
+                    f"Failed to remove sandbox path {path!r} "
+                    f"(exit code {event.exit_code}): {stderr.strip()}"
+                )
 
     def exec(
         self,

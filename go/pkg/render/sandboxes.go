@@ -43,9 +43,9 @@ var (
 	// a truncated archive, an entry that escapes the destination, or a
 	// response encoding the SDK cannot decode.
 	ErrSandboxDownload = errors.New("sandbox download failed")
-	// ErrSandboxExec means a requested execution ID was missing, or an exec
-	// stream ended abnormally: no terminal event, an unknown event type, or
-	// unparseable event data.
+	// ErrSandboxExec means a requested execution ID was missing, an exec
+	// stream ended abnormally (no terminal event, an unknown event type, or
+	// unparseable event data), or Rm returned a non-zero exit code.
 	ErrSandboxExec = errors.New("sandbox exec failed")
 	// ErrSandboxIdleTimeout means an exec or file transfer stream received no
 	// bytes for 45 seconds. It also matches context.DeadlineExceeded.
@@ -589,6 +589,47 @@ func (s *SandboxClient) ExecWithOptions(ctx context.Context, sandboxID, command 
 			yield(nil, err)
 		}
 	}
+}
+
+// SandboxRmOptions configures removal of a sandbox path.
+type SandboxRmOptions struct {
+	// Recursive removes a directory and its contents. Defaults to false.
+	Recursive bool
+}
+
+// Rm removes a file, or a directory and its contents when Recursive is true.
+// It runs rm through Exec and waits for it to finish. Paths are literal, with
+// relative paths resolved in Exec's initial working directory. Missing paths
+// fail. Directories require Recursive. Removal is not atomic: an error can
+// leave a directory partially removed. An unsuccessful rm returns ErrSandboxExec
+// with its stderr. Request and stream errors are returned unchanged.
+// Cancelling ctx closes the stream; the command may continue running.
+func (s *SandboxClient) Rm(ctx context.Context, sandboxID, path string, opts *SandboxRmOptions) error {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return fmt.Errorf("%w: path must be non-empty and contain no null bytes", ErrSandboxExec)
+	}
+	command := "rm "
+	if opts != nil && opts.Recursive {
+		command += "-r "
+	}
+	command += "-- '" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+	var stderr strings.Builder
+	for event, err := range s.Exec(ctx, sandboxID, command) {
+		if err != nil {
+			return err
+		}
+		switch event := event.(type) {
+		case SandboxExecOutput:
+			if event.Stream == "stderr" {
+				stderr.WriteString(event.Data)
+			}
+		case SandboxExecExit:
+			if event.ExitCode != 0 {
+				return fmt.Errorf("%w: failed to remove sandbox path %q (exit code %d): %s", ErrSandboxExec, path, event.ExitCode, strings.TrimSpace(stderr.String()))
+			}
+		}
+	}
+	return nil
 }
 
 // GetExecution returns one command or file transfer in a sandbox. Pass the

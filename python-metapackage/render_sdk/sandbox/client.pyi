@@ -24,6 +24,8 @@ from render.sandbox.client import (
     SandboxClient as SandboxClient,
     SandboxCreateWaitError as SandboxCreateWaitError,
     SandboxExecEvent as SandboxExecEvent,
+    SandboxExecExit as SandboxExecExit,
+    SandboxExecOutput as SandboxExecOutput,
     SandboxGroup as SandboxGroup,
     SandboxGroupList as SandboxGroupList,
     SandboxList as SandboxList,

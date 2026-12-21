@@ -4,6 +4,7 @@ import io
 import json
 import os
 import queue
+import subprocess
 import tarfile
 from typing import cast
 
@@ -2307,3 +2308,64 @@ async def test_a_success_with_a_text_body_is_a_non_json_error():
     client = _sandbox_client(handler)
     with pytest.raises(RenderError, match="non-JSON response"):
         await client.from_id("sbx-123")
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+@pytest.mark.parametrize("sync", [False, True])
+def test_rm_literal_paths_and_recursive(tmp_path, monkeypatch, recursive, sync):
+    from render.sandbox.client_sync import SyncSandboxClient
+
+    client = (SyncSandboxClient if sync else SandboxClient)(
+        AuthenticatedClient(base_url="https://api.render.com", token="test")
+    )
+    target = tmp_path / "-a 'quoted' $(touch injected); *\nfile"
+    target.mkdir()
+    (target / "child").write_text("data")
+    commands = []
+
+    def run(sandbox_id, command, *, owner_id):
+        assert sandbox_id == "sbx-test"
+        assert owner_id == "tea-test"
+        commands.append(command)
+        result = subprocess.run(  # noqa: S602 -- executes only the SDK-generated command in a temp directory
+            command, shell=True, cwd=tmp_path, capture_output=True, text=True
+        )
+        yield SandboxExecOutput(stream="stderr", data=result.stderr)
+        yield SandboxExecExit(exit_code=result.returncode)
+
+    async def arun(*args, **kwargs):
+        for event in run(*args, **kwargs):
+            yield event
+
+    monkeypatch.setattr(client, "exec", run if sync else arun)
+
+    def remove(path, **kwargs):
+        result = client.rm("sbx-test", path, owner_id="tea-test", **kwargs)
+        if not sync:
+            asyncio.run(result)
+
+    file = tmp_path / "-file"
+    file.write_text("data")
+    remove(file.name)
+    assert not file.exists()
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+    remove(link.name, recursive=True)
+    assert not link.is_symlink()
+    assert (target / "child").read_text() == "data"
+
+    if not recursive:
+        with pytest.raises(RenderError, match="exit code"):
+            remove(target.name)
+        assert target.is_dir()
+    else:
+        remove(target.name, recursive=True)
+        assert not target.exists()
+    assert not (tmp_path / "injected").exists()
+    with pytest.raises(RenderError, match="exit code"):
+        remove("missing")
+    count = len(commands)
+    for path in ("", "bad\0path"):
+        with pytest.raises(ValueError):
+            remove(path)
+    assert len(commands) == count
