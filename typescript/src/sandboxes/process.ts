@@ -90,8 +90,7 @@ export class SandboxProcess {
   private readonly started = deferred<void>();
   private readonly result = deferred<SandboxProcessResult>();
 
-  /** @internal Use `SandboxesClient.spawn()`. */
-  constructor(
+  private constructor(
     private readonly ws: WebSocket,
     private readonly options: SandboxSpawnOptions,
   ) {
