@@ -10,12 +10,12 @@ export type Settlement = { value: unknown } | { error: unknown };
 
 /** A first run settles through the same decoding a replay uses, so both see the same value. */
 export function settlementOf(
-  outcome: { output?: string; error?: WireStepError },
+  outcome: { output?: string; output_serializer?: number; error?: WireStepError },
   name?: string,
 ): Settlement {
   return outcome.error
     ? { error: new StepError(outcome.error, name) }
-    : { value: decodeOutput(outcome.output) };
+    : { value: decodeOutput(outcome.output, outcome.output_serializer) };
 }
 
 /** Records a finished inline step in a completion batch, and returns what it settles with. */

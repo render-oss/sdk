@@ -6,15 +6,61 @@
  * steps match them.
  */
 
+import { FlowFailedError } from "./durable/errors.js";
+import { zstd } from "./zstd.js";
+
+/** How a step history payload is encoded, as the step-history proto numbers it. */
+export const Serializer = {
+  JSON: 1,
+  /** JSON compressed with zstd. */
+  JSON_ZSTD: 2,
+} as const;
+
+/** The JSON text of a base64 payload, decompressed if its serializer says so. */
+function payloadJson(data: string, serializer: number | undefined): string {
+  // A missing, null or zero serializer is JSON, as in older history rows and
+  // the proto's unspecified value.
+  const encoding = serializer || Serializer.JSON;
+  const bytes = Buffer.from(data, "base64");
+  switch (encoding) {
+    case Serializer.JSON:
+      return utf8Text(bytes);
+    case Serializer.JSON_ZSTD:
+      return utf8Text(decompressed(bytes));
+    default:
+      throw new FlowFailedError(`unsupported step payload serializer: ${serializer}`);
+  }
+}
+
+function decompressed(frame: Uint8Array): Uint8Array {
+  try {
+    return zstd().decompress(frame);
+  } catch {
+    throw new FlowFailedError("invalid json_zstd step payload");
+  }
+}
+
+// Fails on invalid UTF-8 rather than replacing it, so replay never compares
+// against a value that differs from the one recorded.
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+function utf8Text(bytes: Uint8Array): string {
+  try {
+    return UTF8.decode(bytes);
+  } catch {
+    throw new FlowFailedError("step payload isn't valid UTF-8");
+  }
+}
+
 export function encodeArgs(args: unknown[]): string {
   return Buffer.from(JSON.stringify(args)).toString("base64");
 }
 
-export function decodeArgs(input: string | undefined): unknown {
+export function decodeArgs(input: string | undefined, serializer?: number): unknown {
   if (!input) {
     return undefined;
   }
-  return JSON.parse(Buffer.from(input, "base64").toString());
+  return JSON.parse(payloadJson(input, serializer));
 }
 
 /**
@@ -49,11 +95,11 @@ function rejectLossy(this: unknown, key: string, value: unknown): unknown {
   return value;
 }
 
-export function decodeOutput(output: string | undefined): unknown {
+export function decodeOutput(output: string | undefined, serializer?: number): unknown {
   if (!output) {
     return undefined;
   }
-  return JSON.parse(Buffer.from(output, "base64").toString())[0];
+  return JSON.parse(payloadJson(output, serializer))[0];
 }
 
 /**

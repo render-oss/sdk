@@ -11,6 +11,7 @@ import { decodeArgs } from "./encoding.js";
 import { TaskRegistry } from "./registry.js";
 import type { FlowMetadata, GetInputResponse, TaskErrorBody } from "./types.js";
 import { UDSClient } from "./uds.js";
+import { requireZstd } from "./zstd.js";
 
 /**
  * How an execution ended. `stopped` means a workflow attempt was suspended
@@ -141,6 +142,9 @@ export class TaskExecutor {
     input: GetInputResponse,
     inputData: unknown[],
   ): Promise<ExecutionOutcome> {
+    // Step payloads may be compressed, and whether this runtime has zstd never
+    // changes, so fail here, before the flow runs anything.
+    await requireZstd();
     const attempt = new Attempt();
     const scheduler = new FlowScheduler(
       attempt,

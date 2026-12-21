@@ -963,8 +963,18 @@ export interface components {
        * @description The step's arguments.
        */
       input?: string;
+      /**
+       * Format: int32
+       * @description How input is encoded. Absent means 1, JSON.
+       */
+      input_serializer?: number;
       /** Format: byte */
       output?: string;
+      /**
+       * Format: int32
+       * @description How output is encoded. Absent means 1, JSON.
+       */
+      output_serializer?: number;
       error?: components["schemas"]["StepError"];
       /** @description Invoked steps only. */
       child_run_id?: string;
@@ -1014,6 +1024,16 @@ export interface components {
        * @description The step's arguments.
        */
       input?: string;
+      /**
+       * Format: int32
+       * @description How input is encoded: 1 is JSON, 2 is JSON compressed with zstd. Absent means 1.
+       */
+      input_serializer?: number;
+      /**
+       * Format: int64
+       * @description The input's length in bytes before compression. Optional: when input_serializer is 2, the zstd frame header declares it, and a value given here must match.
+       */
+      input_size?: number;
       /** Format: date-time */
       started_at?: string;
     };
@@ -1068,13 +1088,18 @@ export interface components {
       /** @description Optional workflow attempt metadata. Must not exceed the current workflow attempt; the server records the current attempt regardless of the supplied value. */
       workflow_attempt?: number;
     };
-    /** @description An encoded value, matching the step-history proto. Serializer 1 is JSON. */
+    /** @description An encoded value, matching the step-history proto. Serializer 1 is JSON, 2 is JSON compressed with zstd. */
     Payload: {
       /** Format: int32 */
       serializer: number;
       /** Format: byte */
       data?: string;
       url?: string;
+      /**
+       * Format: int64
+       * @description The value's length in bytes before compression. Optional: for serializer 2 the zstd frame header declares it, and a value given here must match. For JSON it must match the data's length.
+       */
+      size?: number;
     };
     StepCompleteResponse: {
       /** @description False when the step already had an outcome. */
@@ -1086,6 +1111,11 @@ export interface components {
     StepResult: {
       /** Format: byte */
       output?: string;
+      /**
+       * Format: int32
+       * @description How output is encoded. Absent means 1, JSON.
+       */
+      output_serializer?: number;
       error?: components["schemas"]["StepError"];
     };
     SleepRequest: {

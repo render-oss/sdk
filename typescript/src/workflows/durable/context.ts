@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { RenderError } from "../../errors.js";
-import { canonicalJson, decodeArgs, encodeArgs, encodeOutput } from "../encoding.js";
+import { canonicalJson, decodeArgs, encodeArgs, encodeOutput, Serializer } from "../encoding.js";
 import { TaskRegistry } from "../registry.js";
 import type {
   FlowContext,
@@ -35,7 +35,6 @@ const DESCRIPTION_LIMIT = 500;
 const MISSING_INPUT = "<missing recorded input>";
 // The channel names renderd and the REST signal call accept.
 const SIGNAL_CHANNEL_RE = /^[A-Za-z0-9 ._-]{1,128}$/;
-const JSON_SERIALIZER = 1;
 
 /** A recorded outcome: an output, or an error to rethrow. */
 interface Outcome {
@@ -62,7 +61,7 @@ function replayed(recorded: StepRecord): Planned {
 }
 
 function jsonPayload(data: string): Payload {
-  return data ? { serializer: JSON_SERIALIZER, data } : { serializer: JSON_SERIALIZER };
+  return data ? { serializer: Serializer.JSON, data } : { serializer: Serializer.JSON };
 }
 
 /**
@@ -589,7 +588,7 @@ export class DurableFlowContext implements FlowContext {
       (recorded.type === "signal" ? recorded.signal_channel : recorded.task_name) ?? "";
     // A signal step takes no input, so renderd records none.
     const recordedJson = recorded.input
-      ? canonicalJson(decodeArgs(recorded.input))
+      ? canonicalJson(decodeArgs(recorded.input, recorded.input_serializer))
       : recorded.type === "signal"
         ? "[]"
         : undefined;

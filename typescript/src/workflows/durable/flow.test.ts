@@ -23,14 +23,29 @@ import type {
   WaitTargetsResponse,
 } from "../types.js";
 import { UDSClient } from "../uds.js";
+import { requireZstd } from "../zstd.js";
 import { parseDuration, toDurationMs } from "./duration.js";
 import { FlowFailedError, StepError } from "./errors.js";
+
+// Loads the real codec unless a test makes this runtime lack zstd.
+vi.mock("../zstd.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../zstd.js")>();
+  return { ...actual, requireZstd: vi.fn(actual.requireZstd) };
+});
 
 /** Answers 200 with no body, as renderd's /step-sleep does. */
 const EMPTY_BODY = Symbol("empty body");
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 const unb64 = (value: string) => JSON.parse(Buffer.from(value, "base64").toString());
+
+/** json_zstd frames written by the Python SDK, by the JSON they hold. */
+const PYTHON_ZSTD = {
+  '["a"]': "KLUv/SAFKQAAWyJhIl0=",
+  '["recorded"]': "KLUv/SAMYQAAWyJyZWNvcmRlZCJd",
+  '["ch_123"]': "KLUv/SAKUQAAWyJjaF8xMjMiXQ==",
+  '["winner"]': "KLUv/SAKUQAAWyJ3aW5uZXIiXQ==",
+};
 
 /** Stands in for a Temporal.Duration, which Node doesn't ship natively yet. */
 const temporalDuration = (totalMs: number | Error, iso = "PT1H30M") => ({
@@ -295,7 +310,15 @@ class FakeDurableServer {
         }
       }
       return row.completed_at
-        ? { step_key, resolved: true, result: { output: row.output, error: row.error } }
+        ? {
+            step_key,
+            resolved: true,
+            result: {
+              output: row.output,
+              output_serializer: row.output_serializer,
+              error: row.error,
+            },
+          }
         : { step_key, resolved: false };
     });
     return {
@@ -375,7 +398,10 @@ class FakeDurableServer {
       throw new Error(`complete with no start row for seq ${key.seq}`);
     }
     if (row.completed_at) {
-      return { applied: false, outcome: { output: row.output, error: row.error } };
+      return {
+        applied: false,
+        outcome: { output: row.output, output_serializer: row.output_serializer, error: row.error },
+      };
     }
     if (final) {
       const error = unb64(final.error.data ?? "");
@@ -1057,6 +1083,46 @@ describe("workflow", () => {
       await server.execute();
       expect(server.output()).toBe("theirs");
     });
+
+    it("adopts a json_zstd outcome that won", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("race", () => "mine"));
+      await serve("wf");
+      server.beforeInline = (kind, body) => {
+        const row = server.steps.get(body.key?.seq);
+        if (kind === "complete" && row) {
+          row.completed_at = new Date().toISOString();
+          row.output = PYTHON_ZSTD['["winner"]'];
+          row.output_serializer = 2;
+        }
+      };
+      await server.execute();
+      expect(server.output()).toBe("winner");
+    });
+
+    it("adopts a json_zstd step that completed before it started", async () => {
+      const work = vi.fn((_key: string) => "mine");
+      flow({ name: "wf" }, (ctx) => ctx.step("race", work, ["a"]));
+      await serve("wf");
+      server.beforeInline = (kind) => {
+        if (kind !== "start") return;
+        server.steps.set(0, {
+          step_key: { seq: 0 },
+          type: "inline",
+          task_name: "race",
+          workflow_attempt: 0,
+          input: PYTHON_ZSTD['["a"]'],
+          input_serializer: 2,
+          output: PYTHON_ZSTD['["winner"]'],
+          output_serializer: 2,
+          started_at: new Date().toISOString(),
+          completed_at: new Date().toISOString(),
+          completion_batch: 1,
+        });
+      };
+      await server.execute();
+      expect(server.output()).toBe("winner");
+      expect(work).not.toHaveBeenCalled();
+    });
   });
 
   describe("call rules", () => {
@@ -1242,6 +1308,65 @@ describe("workflow", () => {
       recorded({ completion_batch: undefined });
       await server.execute();
       expect(server.lastCallback().error?.details).toMatch(NO_BATCH_RE);
+    });
+
+    it("replays a json_zstd output without running the step", async () => {
+      const chargeCard = vi.fn((_amount: number) => "ch_new");
+      flow({ name: "wf" }, async (ctx) => ({
+        results: [await ctx.step("charge_card", chargeCard, [100])],
+      }));
+      await serve("wf");
+      recorded({
+        task_name: "charge_card",
+        input: b64([100]),
+        output: PYTHON_ZSTD['["ch_123"]'],
+        output_serializer: 2,
+      });
+      await server.execute();
+      expect(server.output()).toEqual({ results: ["ch_123"] });
+      expect(chargeCard).not.toHaveBeenCalled();
+      expect(server.paths()).toEqual(["/input", "/callback"]);
+    });
+
+    it("compares a json_zstd input with the new call", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
+      await serve("wf");
+      recorded({ input: PYTHON_ZSTD['["a"]'], input_serializer: 2 });
+      await server.execute();
+      expect(server.output()).toBe("recorded");
+    });
+
+    it("reports a changed input against the decompressed recorded one", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["b"]));
+      await serve("wf");
+      recorded({ input: PYTHON_ZSTD['["a"]'], input_serializer: 2 });
+      await server.execute();
+      const determinism = server.lastCallback().error?.determinism;
+      expect(determinism?.kind).toBe("input_hash");
+      expect(determinism?.expected).toBe('inline lookup("a")');
+    });
+
+    it("fails the run before the flow body runs when the runtime has no zstd", async () => {
+      const body = vi.fn((ctx: FlowContext) => ctx.step("lookup", lookup, ["a"]));
+      flow({ name: "wf" }, body);
+      await serve("wf");
+      vi.mocked(requireZstd).mockRejectedValueOnce(
+        new FlowFailedError("durable flow steps need zstd"),
+      );
+      const { error } = await server.execute();
+      expect(error).toBeInstanceOf(FlowFailedError);
+      expect(body).not.toHaveBeenCalled();
+      expect(server.inline("start")).toEqual([]);
+      expect(server.lastCallback().error?.details).toBe("durable flow steps need zstd");
+    });
+
+    it("fails the run for a step payload serializer it doesn't know", async () => {
+      flow({ name: "wf" }, (ctx) => ctx.step("lookup", lookup, ["a"]));
+      await serve("wf");
+      recorded({ output_serializer: 3 });
+      const { error } = await server.execute();
+      expect(error).toBeInstanceOf(FlowFailedError);
+      expect(server.lastCallback().error?.details).toBe("unsupported step payload serializer: 3");
     });
 
     it("matches inputs regardless of key order", async () => {
