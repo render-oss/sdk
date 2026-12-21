@@ -314,7 +314,11 @@ def _to_sandbox(model: GeneratedSandbox | SandboxDetailResponse) -> Sandbox:
         terminated_at=_set_or_none(model.terminated_at),
         exposed_ports=[_to_exposed_port(port) for port in exposed_ports],
         shared_filesystems=[
-            SharedFilesystemMount(name=mount.name, mount_path=mount.mount_path)
+            SharedFilesystemMount(
+                name=mount.name,
+                mount_path=mount.mount_path,
+                read_only=_set_or_none(mount.read_only) or False,
+            )
             for mount in _set_or_none(model.shared_filesystems) or []
         ],
     )
@@ -601,7 +605,11 @@ class SyncSandboxApi:
             body.build_name = image_name
         if shared_filesystems is not None:
             body.shared_filesystems = [
-                SandboxSharedFilesystem(name=mount.name, mount_path=mount.mount_path)
+                SandboxSharedFilesystem(
+                    name=mount.name,
+                    mount_path=mount.mount_path,
+                    read_only=mount.read_only or UNSET,
+                )
                 for mount in shared_filesystems
             ]
 

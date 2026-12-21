@@ -57,13 +57,15 @@ class ExposedPort:
 class SharedFilesystemMount:
     """A workspace shared filesystem mounted in a sandbox.
 
-    The first sandbox to use a name creates the filesystem; later sandboxes in
-    the workspace that use the same name share it. mount_path is an absolute
-    path in the sandbox, such as ``/data``.
+    The first sandbox to use a name creates the filesystem. Later sandboxes in
+    the workspace can use the same name to share it. Set mount_path to an
+    absolute path in the sandbox, such as ``/data``. Set ``read_only=True`` to
+    prevent this sandbox from writing to the filesystem.
     """
 
     name: str
     mount_path: str
+    read_only: bool = False
 
 
 @dataclass

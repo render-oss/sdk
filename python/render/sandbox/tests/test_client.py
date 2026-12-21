@@ -241,21 +241,25 @@ async def test_create_sends_env_in_post_body():
 @pytest.mark.asyncio
 async def test_create_sends_shared_filesystems_and_returns_them():
     captured = {}
-    mounts = [{"name": "data", "mountPath": "/data"}]
+    mounts = [
+        {"name": "data", "mountPath": "/data", "readOnly": True},
+        {"name": "results", "mountPath": "/results"},
+    ]
 
     async def handler(request: httpx2.Request) -> httpx2.Response:
         captured["body"] = json.loads(request.content)
         return httpx2.Response(201, json={**SANDBOX_JSON, "sharedFilesystems": mounts})
 
     client = _sandbox_client(handler)
-    sandbox = await client.create(
-        shared_filesystems=[SharedFilesystemMount(name="data", mount_path="/data")]
-    )
+    filesystems = [
+        SharedFilesystemMount(name="data", mount_path="/data", read_only=True),
+        SharedFilesystemMount(name="results", mount_path="/results"),
+    ]
+    sandbox = await client.create(shared_filesystems=filesystems)
 
     assert captured["body"]["sharedFilesystems"] == mounts
-    assert sandbox.shared_filesystems == [
-        SharedFilesystemMount(name="data", mount_path="/data")
-    ]
+    assert sandbox.shared_filesystems == filesystems
+    assert sandbox.shared_filesystems[1].read_only is False
 
 
 @pytest.mark.asyncio

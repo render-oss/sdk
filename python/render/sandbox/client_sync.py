@@ -149,7 +149,8 @@ class SyncSandboxClient:
         shared_filesystems mounts workspace shared filesystems by name, like
         ``[SharedFilesystemMount(name="data", mount_path="/data")]``. The first
         sandbox to use a name creates the filesystem, and later sandboxes in the
-        workspace that use the same name share it.
+        workspace that use the same name share it. Set ``read_only=True`` on a
+        mount to prevent writes from this sandbox.
         Shared filesystems are currently in alpha and the API is subject to change.
 
         wait returns the sandbox only once it is running, as wait_until_running
