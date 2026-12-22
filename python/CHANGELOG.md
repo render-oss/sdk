@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.17.0] - 2026-12-21
+
+### Added
+
+- (Sandboxes) `sandboxes.spawn()`, async and sync, starts a command with stdin support and returns a process handle with `send_stdin()`, `close_stdin()`, `kill()` and `wait()`, plus stdout and stderr callbacks. Closing the handle kills the command; a dropped connection leaves it running.
+- (Sandboxes) `sandboxes.stat()`, `listdir()`, `rename()` and `rm()`, async and sync, inspect, list, move and remove sandbox paths through exec. These helpers require the corresponding GNU utilities in the sandbox image. `stat()` does not follow the final symlink, `listdir()` includes hidden entries, and `rename()` uses an exact destination path. Removing directories requires `recursive=True`.
+- (Shared filesystems) Alpha: `shared_filesystems.delete()`, async and sync, deletes a shared filesystem and its data. It raises `SharedFilesystemInUseError` while a sandbox still mounts it, or `SharedFilesystemNotFoundError` if it does not exist. Runtime snapshots that mounted a deleted filesystem can no longer be restored. This API is subject to change.
+- (Shared filesystems) `SharedFilesystemMount` accepts `read_only=True` to prevent writes from that sandbox, and preserves the access mode when reading sandbox mounts. Existing mounts remain writable by default.
+- (Workflows) `await ctx.invoke(flow, *args)` starts a registered flow as a child flow run and returns its result, or raises `StepError` if it fails or is canceled. The flow context's metadata adds `root_flow_run_id` and `parent_flow_run_id`.
+- (Workflows) Durable flows read zstd-compressed step payloads.
+- (REST API) Workflow schedules: `create_schedule`, `list_schedules`, `get_schedule`, `update_schedule` and `delete_schedule` in `render.public_api.api.workflow_schedules`.
+- (REST API) `create_hosted_repo_upload_url` creates a source upload URL. `delete_shared_filesystem` deletes a shared filesystem.
+- (REST API) `SandboxPlan` includes `16c-32g`, `32c-64g` and `32c-128g`. `ErrorCode` includes `logical_replication_operation_in_progress`, `logical_replication_unavailable`, `maintenance_in_progress`, `replication_slot_limit_reached` and `shared_filesystem_in_use`.
+
+### Changed
+
+- **Breaking:** (Workflows) Flow code can only await ctx calls and `asyncio.sleep(0)`. Awaiting a timer, thread, executor, async socket or subprocess fails the run, even if the flow catches the error. Use `ctx.sleep` for durable timers and `ctx.step` for I/O. Code that drives a flow on its own event loop must use the workflow runtime instead. Flows still allow one ctx call at a time.
+- (Workflows) Inline durable step inputs and outputs of 1 KiB or more are compressed with zstd. Smaller payloads remain JSON. Replaying compressed history requires this SDK release or later. Python 3.14 builds must include zstd support; older supported Python versions use the backport.
+- (REST API) Doc comments clarify the plan requirements for environment protection, network isolation and IP allow lists, that build-source service links exclude PR previews, and the HTTPS apt sources needed for custom sandbox images under an allow-list network policy. This is a documentation change.
+
+### Fixed
+
+- (REST API) `get_task_runs_completed` and `get_task_runs_queued` parse 404 error responses.
+
 ## [1.16.0] - 2026-12-15
 
 ### Added

@@ -4,6 +4,23 @@ All notable changes to the `@renderinc/sdk` TypeScript SDK will be documented in
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] - 2026-12-21
+
+### Added
+
+- (Sandboxes) `sandboxes.spawn()` starts a command with stdin support and returns a process handle with `sendStdin()`, `closeStdin()`, `kill()` and `wait()`, plus stdout and stderr callbacks. Closing the handle or aborting its signal kills the command; a dropped connection leaves it running.
+- (Sandboxes) `sandboxes.stat()`, `listdir()`, `rename()` and `rm()` inspect, list, move and remove sandbox paths through exec. These helpers require the corresponding GNU utilities in the sandbox image. `stat()` does not follow the final symlink, `listdir()` includes hidden entries, and `rename()` uses an exact destination path. Removing directories requires `recursive: true`.
+- (Shared filesystems) Alpha: `sharedFilesystems.delete({ sharedFilesystemId })` deletes a shared filesystem and its data. It throws `SharedFilesystemInUseError` while a sandbox still mounts it, or `SharedFilesystemNotFoundError` if it does not exist. Runtime snapshots that mounted a deleted filesystem can no longer be restored. This API is subject to change.
+- (Shared filesystems) Sandbox shared filesystem mounts accept `readOnly: true` to prevent writes from that sandbox. Existing mounts remain writable by default.
+- (Workflows) `ctx.invoke(flow, [args])` starts a registered flow as a child flow run and returns its result, or throws `StepError` if it fails or is canceled. The flow context's metadata adds `rootFlowRunId` and `parentFlowRunId`.
+- (Workflows) Durable flows read zstd-compressed step payloads.
+- (REST API) Sandbox plan types include `16c-32g`, `32c-64g` and `32c-128g`.
+
+### Changed
+
+- (Workflows) Inline durable step inputs and outputs of 1 KiB or more are compressed with zstd. Smaller payloads remain JSON. Replaying compressed history requires this SDK release or later. Runtimes without built-in zstd use a WebAssembly fallback.
+- (Sandboxes) Doc comments explain the HTTPS apt sources needed for custom sandbox images under an allow-list network policy. This is a documentation change.
+
 ## [1.17.0] - 2026-12-15
 
 ### Added

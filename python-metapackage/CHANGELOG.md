@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.17.0] - 2026-12-21
+
+Released in lockstep with `render` 1.17.0. This package requires that version and exports
+its public names. See [the `render` changelog](../python/CHANGELOG.md) for
+the release notes.
+
 ## [1.16.0] - 2026-12-15
 
 Released in lockstep with `render` 1.16.0. This package requires that version and exports
