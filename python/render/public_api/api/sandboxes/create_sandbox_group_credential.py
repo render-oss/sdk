@@ -117,7 +117,7 @@ def sync_detailed(
     """Create sandbox group credential
 
      Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this
-    group. Requires an admin. You assign the credential ID.
+    group. You assign the credential ID.
 
     Each group supports up to 25 credentials. Current credential settings and secret values have a
     combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration
@@ -161,7 +161,7 @@ def sync(
     """Create sandbox group credential
 
      Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this
-    group. Requires an admin. You assign the credential ID.
+    group. You assign the credential ID.
 
     Each group supports up to 25 credentials. Current credential settings and secret values have a
     combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration
@@ -200,7 +200,7 @@ async def asyncio_detailed(
     """Create sandbox group credential
 
      Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this
-    group. Requires an admin. You assign the credential ID.
+    group. You assign the credential ID.
 
     Each group supports up to 25 credentials. Current credential settings and secret values have a
     combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration
@@ -242,7 +242,7 @@ async def asyncio(
     """Create sandbox group credential
 
      Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this
-    group. Requires an admin. You assign the credential ID.
+    group. You assign the credential ID.
 
     Each group supports up to 25 credentials. Current credential settings and secret values have a
     combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration

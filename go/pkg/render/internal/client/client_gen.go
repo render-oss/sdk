@@ -2366,7 +2366,7 @@ type ClientInterface interface {
 
 	// CreateSandboxGroupCredentialWithBody Create sandbox group credential
 	//
-	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 	//
 	// Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 	//
@@ -2379,7 +2379,7 @@ type ClientInterface interface {
 
 	// CreateSandboxGroupCredential Create sandbox group credential
 	//
-	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 	//
 	// Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 	//
@@ -8375,7 +8375,7 @@ func (c *Client) ListSandboxGroupCredentials(ctx context.Context, sandboxGroupId
 
 // CreateSandboxGroupCredentialWithBody Create sandbox group credential
 //
-// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 //
 // Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 //
@@ -8398,7 +8398,7 @@ func (c *Client) CreateSandboxGroupCredentialWithBody(ctx context.Context, sandb
 
 // CreateSandboxGroupCredential Create sandbox group credential
 //
-// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 //
 // Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 //
@@ -33000,7 +33000,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSandboxGroupCredentialWithBodyWithResponse Create sandbox group credential
 	//
-	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 	//
 	// Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 	//
@@ -33013,7 +33013,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateSandboxGroupCredentialWithResponse Create sandbox group credential
 	//
-	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+	// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 	//
 	// Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 	//
@@ -68946,7 +68946,7 @@ func (c *ClientWithResponses) ListSandboxGroupCredentialsWithResponse(ctx contex
 
 // CreateSandboxGroupCredentialWithBodyWithResponse Create sandbox group credential
 //
-// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 //
 // Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 //
@@ -68965,7 +68965,7 @@ func (c *ClientWithResponses) CreateSandboxGroupCredentialWithBodyWithResponse(c
 
 // CreateSandboxGroupCredentialWithResponse Create sandbox group credential
 //
-// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. Requires an admin. You assign the credential ID.
+// Configure a credential for injection into matching outbound HTTPS requests from sandboxes in this group. You assign the credential ID.
 //
 // Each group supports up to 25 credentials. Current credential settings and secret values have a combined serialized size limit of 200 KiB (204800 bytes). Render retains the current configuration and three distinct prior configurations per credential, with a total storage limit of 1 MiB including version metadata.
 //
